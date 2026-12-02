@@ -15,7 +15,9 @@ import {
   FileCode2,
   ExternalLink,
   Layers,
+  Pencil,
   Plus,
+  X,
 } from 'lucide-react';
 import {
   BackendMode,
@@ -114,6 +116,9 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     useState<KategoriUnit>('Unit Beruniform');
   const [newUnitNames, setNewUnitNames] = useState('');
   const [savingUnits, setSavingUnits] = useState(false);
+  const [editingUnitOriginalName, setEditingUnitOriginalName] = useState<string | null>(null);
+  const [editUnitName, setEditUnitName] = useState('');
+  const [editUnitKategori, setEditUnitKategori] = useState<KategoriUnit>('Unit Beruniform');
   const [confirmClearAllUnits, setConfirmClearAllUnits] = useState(false);
   const [unitFeedback, setUnitFeedback] = useState<{
     type: 'success' | 'error';
@@ -231,11 +236,75 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     }
   }
 
+  function handleStartEditUnit(u: UnitCatalogItem) {
+    setUnitFeedback(null);
+    setEditingUnitOriginalName(u.name);
+    setEditUnitName(u.name);
+    setEditUnitKategori(u.type);
+  }
+
+  function handleCancelEditUnit() {
+    setEditingUnitOriginalName(null);
+    setEditUnitName('');
+  }
+
+  async function handleSaveEditUnit(oldName: string) {
+    setUnitFeedback(null);
+    const cleanedName = editUnitName.trim().replace(/\s+/g, ' ');
+    if (!cleanedName) {
+      setUnitFeedback({
+        type: 'error',
+        text: 'Nama unit tidak boleh dikosongkan.',
+      });
+      return;
+    }
+    if (
+      cleanedName === 'Semua Unit (Perhimpunan Sekolah)' ||
+      cleanedName.toLowerCase().startsWith('peringkat ')
+    ) {
+      setUnitFeedback({
+        type: 'error',
+        text: 'Nama unit ini dikhaskan oleh sistem. Sila guna nama unit kokurikulum sekolah.',
+      });
+      return;
+    }
+
+    setSavingUnits(true);
+    try {
+      await postEkokuAction('UPDATE_UNIT', {
+        oldName,
+        name: cleanedName,
+        type: editUnitKategori,
+      });
+      setEditingUnitOriginalName(null);
+      setEditUnitName('');
+      await onConfigUpdated();
+      setUnitFeedback({
+        type: 'success',
+        text:
+          oldName === cleanedName
+            ? `Kategori unit "${cleanedName}" berjaya dikemas kini kepada ${editUnitKategori}.`
+            : `Unit "${oldName}" berjaya dikemas kini kepada "${cleanedName}" (${editUnitKategori}) dan disegerakkan ke semua rekod berkaitan.`,
+      });
+    } catch (err) {
+      setUnitFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengemas kini unit.',
+      });
+    } finally {
+      setSavingUnits(false);
+    }
+  }
+
   async function handleDeleteUnit(name: string) {
     setUnitFeedback(null);
     setSavingUnits(true);
     try {
       await postEkokuAction('DELETE_UNIT', { name });
+      if (editingUnitOriginalName === name) {
+        setEditingUnitOriginalName(null);
+        setEditUnitName('');
+      }
       await onConfigUpdated();
       setUnitFeedback({
         type: 'success',
@@ -614,24 +683,100 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
                 </p>
               ) : (
                 <ul className="divide-y divide-slate-200/70">
-                  {group.items.map((u) => (
-                    <li
-                      key={u.name}
-                      className="py-1.5 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <span className="font-medium text-slate-800">{u.name}</span>
-                      <button
-                        type="button"
-                        disabled={savingUnits}
-                        onClick={() => handleDeleteUnit(u.name)}
-                        title={`Padam ${u.name}`}
-                        aria-label={`Padam ${u.name}`}
-                        className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer disabled:opacity-50"
+                  {group.items.map((u) => {
+                    const isEditing = editingUnitOriginalName === u.name;
+                    return (
+                      <li
+                        key={u.name}
+                        className="py-1.5 text-xs"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
+                        {isEditing ? (
+                          <div className="flex flex-col gap-2 py-1">
+                            <input
+                              type="text"
+                              value={editUnitName}
+                              onChange={(e) => setEditUnitName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleSaveEditUnit(u.name);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  handleCancelEditUnit();
+                                }
+                              }}
+                              autoFocus
+                              placeholder="Nama unit baharu..."
+                              className="w-full px-2.5 py-1.5 text-xs font-medium text-slate-900 bg-white border border-[#0F3D5E] rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20"
+                            />
+                            <div className="flex items-center gap-1.5">
+                              <select
+                                value={editUnitKategori}
+                                onChange={(e) =>
+                                  setEditUnitKategori(e.target.value as KategoriUnit)
+                                }
+                                aria-label="Kategori unit"
+                                className="flex-1 min-w-0 px-2 py-1 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded-md"
+                              >
+                                {KATEGORI_UNIT_LIST.map((cat) => (
+                                  <option key={cat} value={cat}>
+                                    {cat}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                disabled={savingUnits}
+                                onClick={() => handleSaveEditUnit(u.name)}
+                                title="Simpan perubahan unit"
+                                aria-label="Simpan perubahan unit"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0F3D5E] hover:bg-[#0B2E47] rounded-md whitespace-nowrap cursor-pointer disabled:opacity-50"
+                              >
+                                <Check className="w-3 h-3" />
+                                <span>Simpan</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingUnits}
+                                onClick={handleCancelEditUnit}
+                                title="Batal suntingan"
+                                aria-label="Batal suntingan"
+                                className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 rounded-md cursor-pointer disabled:opacity-50"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-slate-800">{u.name}</span>
+                            <div className="inline-flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={savingUnits}
+                                onClick={() => handleStartEditUnit(u)}
+                                title={`Edit ${u.name}`}
+                                aria-label={`Edit ${u.name}`}
+                                className="p-1 text-[#0F3D5E] hover:bg-sky-100/70 rounded cursor-pointer disabled:opacity-50"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingUnits}
+                                onClick={() => handleDeleteUnit(u.name)}
+                                title={`Padam ${u.name}`}
+                                aria-label={`Padam ${u.name}`}
+                                className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>

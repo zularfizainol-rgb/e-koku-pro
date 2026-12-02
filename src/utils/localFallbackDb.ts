@@ -238,6 +238,77 @@ export function applyStaticAction<T = Record<string, unknown>>(
     } & T;
   }
 
+  if (action === 'UPDATE_UNIT') {
+    const oldName = String(data?.oldName || '').trim().replace(/\s+/g, ' ');
+    const newName = String(data?.name || '').trim().replace(/\s+/g, ' ');
+    const newType = String(data?.type || '').trim() as KategoriUnit;
+    if (!oldName || !newName || !VALID_KATEGORI_SET.has(newType)) {
+      throw new Error('Maklumat suntingan unit tidak lengkap atau kategori tidak sah.');
+    }
+    if (newName === 'Semua Unit (Perhimpunan Sekolah)' || newName.toLowerCase().startsWith('peringkat ')) {
+      throw new Error('Nama unit ini dikhaskan oleh sistem.');
+    }
+    const oldKey = normalizeUnitKey(oldName);
+    const newKey = normalizeUnitKey(newName);
+    if (!Array.isArray(db.units)) db.units = [];
+
+    const nextUnits: UnitCatalogItem[] = [];
+    let inserted = false;
+    for (const u of db.units) {
+      const k = normalizeUnitKey(u.name);
+      if (k === oldKey || k === newKey) {
+        if (!inserted) {
+          nextUnits.push({ name: newName, type: newType });
+          inserted = true;
+        }
+      } else {
+        nextUnits.push(u);
+      }
+    }
+    if (!inserted) nextUnits.push({ name: newName, type: newType });
+    db.units = nextUnits;
+
+    for (const a of db.ahli || []) {
+      if (normalizeUnitKey(a.unit) === oldKey) {
+        a.unit = newName;
+        a.kategori = newType;
+      }
+    }
+    const ahliMap = new Map<string, AhliJawatan>();
+    for (const a of db.ahli || []) {
+      ahliMap.set(
+        `${normalizeStudentIc(a.studentId).toLowerCase()}||${normalizeUnitKey(a.unit)}`,
+        a
+      );
+    }
+    db.ahli = Array.from(ahliMap.values());
+
+    for (const k of db.kehadiran || []) {
+      if (normalizeUnitKey(k.unit) === oldKey) k.unit = newName;
+    }
+    for (const r of db.reports || []) {
+      if (
+        r.reportCategory !== 'Laporan Pertandingan / Program' &&
+        normalizeUnitKey(r.unit) === oldKey
+      ) {
+        r.unit = newName;
+        r.type = newType;
+      }
+    }
+    for (const s of db.silibus || []) {
+      if (normalizeUnitKey(s.unit) === oldKey) s.unit = newName;
+    }
+    for (const c of db.carta || []) {
+      if (normalizeUnitKey(c.unit) === oldKey) c.unit = newName;
+    }
+
+    writeStaticDb(db);
+    return { status: 'success', units: db.units, message: 'Unit kokurikulum dikemas kini.' } as unknown as {
+      status: string;
+      message?: string;
+    } & T;
+  }
+
   if (action === 'DELETE_UNIT') {
     const target = String(data?.name || '').trim().toLowerCase();
     db.units = (db.units || []).filter((u) => u.name.trim().toLowerCase() !== target);

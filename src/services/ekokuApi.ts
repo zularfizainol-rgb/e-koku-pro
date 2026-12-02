@@ -318,6 +318,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     | 'SAVE_SCHOOL_PROFILE'
     | 'SAVE_UNIT'
     | 'SAVE_UNITS'
+    | 'UPDATE_UNIT'
     | 'DELETE_UNIT'
     | 'CLEAR_UNITS',
   data: unknown

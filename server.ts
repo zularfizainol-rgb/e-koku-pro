@@ -340,6 +340,87 @@ async function startServer() {
         return;
       }
 
+      if (action === 'UPDATE_UNIT') {
+        const oldName = String(data?.oldName || '').trim().replace(/\s+/g, ' ');
+        const newName = String(data?.name || '').trim().replace(/\s+/g, ' ');
+        const newType = String(data?.type || '').trim();
+        if (!oldName || !newName || !VALID_KATEGORI_SET.has(newType)) {
+          res.status(400).json({ status: 'error', message: 'Maklumat suntingan unit tidak lengkap atau kategori tidak sah.' });
+          return;
+        }
+        if (newName === 'Semua Unit (Perhimpunan Sekolah)' || newName.toLowerCase().startsWith('peringkat ')) {
+          res.status(400).json({ status: 'error', message: 'Nama unit ini dikhaskan oleh sistem.' });
+          return;
+        }
+        const oldKey = normalizeUnitKeyServer(oldName);
+        const newKey = normalizeUnitKeyServer(newName);
+        if (!Array.isArray(db.units)) db.units = [];
+
+        const existingOldIdx = db.units.findIndex((u) => normalizeUnitKeyServer(u.name) === oldKey);
+        const nextUnits: Array<{ name: string; type: string }> = [];
+        let inserted = false;
+        for (let i = 0; i < db.units.length; i++) {
+          const k = normalizeUnitKeyServer(db.units[i].name);
+          if (k === oldKey || k === newKey) {
+            if (!inserted) {
+              nextUnits.push({ name: newName, type: newType });
+              inserted = true;
+            }
+          } else {
+            nextUnits.push(db.units[i]);
+          }
+        }
+        if (!inserted) {
+          if (existingOldIdx !== -1) nextUnits.splice(existingOldIdx, 0, { name: newName, type: newType });
+          else nextUnits.push({ name: newName, type: newType });
+        }
+        db.units = nextUnits;
+
+        // Sync updated unit name & category across all related records
+        for (const a of db.ahli || []) {
+          if (normalizeUnitKeyServer(a.unit) === oldKey) {
+            a.unit = newName;
+            a.kategori = newType;
+          }
+        }
+        // Deduplicate ahli if merging two units with same studentId
+        const ahliMap = new Map<string, DatabaseState['ahli'][number]>();
+        for (const a of db.ahli || []) {
+          const dedupKey = `${normalizeIcServer(a.studentId).toLowerCase()}||${normalizeUnitKeyServer(a.unit)}`;
+          ahliMap.set(dedupKey, a);
+        }
+        db.ahli = Array.from(ahliMap.values());
+
+        for (const k of db.kehadiran || []) {
+          if (normalizeUnitKeyServer(k.unit) === oldKey) {
+            k.unit = newName;
+          }
+        }
+        for (const r of db.reports || []) {
+          if (
+            r.reportCategory !== 'Laporan Pertandingan / Program' &&
+            normalizeUnitKeyServer(r.unit) === oldKey
+          ) {
+            r.unit = newName;
+            r.type = newType;
+          }
+        }
+        for (const s of db.silibus || []) {
+          if (normalizeUnitKeyServer(s.unit) === oldKey) {
+            s.unit = newName;
+          }
+        }
+        for (const c of db.carta || []) {
+          if (normalizeUnitKeyServer(c.unit) === oldKey) {
+            c.unit = newName;
+          }
+        }
+
+        writeDb(db);
+        res.json({ status: 'success', units: db.units, message: 'Unit kokurikulum berjaya dikemas kini.' });
+        return;
+      }
+
       if (action === 'DELETE_UNIT') {
         const targetName = String(data?.name || '').trim().toLowerCase();
         db.units = (db.units || []).filter((u) => u.name.trim().toLowerCase() !== targetName);

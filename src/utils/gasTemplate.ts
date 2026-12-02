@@ -238,7 +238,7 @@ function upsertUnitsInSheet_(ss, items) {
     if (nName === 'Semua Unit (Perhimpunan Sekolah)' || nName.toLowerCase().indexOf('peringkat ') === 0) continue;
     var nKey = normalizeUnitKeyGas_(nName);
     if (map[nKey] !== undefined) {
-      if (list[map[nKey]].type !== nType) {
+      if (list[map[nKey]].type !== nType || list[map[nKey]].name !== nName) {
         list[map[nKey]] = { name: nName, type: nType };
         changed = true;
       }
@@ -255,6 +255,27 @@ function upsertUnitsInSheet_(ss, items) {
   if (list.length > 0) {
     var matrix = list.map(function (obj) { return writeRowByHeaders_(headers, obj); });
     uSheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
+  }
+}
+
+function replaceUnitInSheetCells_(ss, sheetName, fallbackHeaders, oldKey, newName, categoryHeader, newCategory, skipPertandingan) {
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet || sheet.getLastRow() < 2) return;
+  var headers = getSheetHeaders_(sheet, fallbackHeaders);
+  var unitColIdx = headers.indexOf('unit');
+  if (unitColIdx === -1) return;
+  var catColIdx = categoryHeader ? headers.indexOf(categoryHeader) : -1;
+  var repCatColIdx = skipPertandingan ? headers.indexOf('reportCategory') : -1;
+  var values = sheet.getDataRange().getValues();
+  for (var r = 1; r < values.length; r++) {
+    if (normalizeUnitKeyGas_(values[r][unitColIdx]) !== oldKey) continue;
+    if (repCatColIdx !== -1 && String(values[r][repCatColIdx] || '') === 'Laporan Pertandingan / Program') {
+      continue;
+    }
+    sheet.getRange(r + 1, unitColIdx + 1).setValue(newName);
+    if (catColIdx !== -1 && newCategory) {
+      sheet.getRange(r + 1, catColIdx + 1).setValue(newCategory);
+    }
   }
 }
 
@@ -489,6 +510,57 @@ function doPost(e) {
     if (action === 'SAVE_UNITS') {
       upsertUnitsInSheet_(ss, Array.isArray(data) ? data : []);
       return jsonOut_({ status: 'success', message: 'Senarai unit kokurikulum dikemas kini!' });
+    }
+
+    if (action === 'UPDATE_UNIT') {
+      var oldUnitName = String(data.oldName || '').trim().replace(/\\s+/g, ' ');
+      var newUnitName = String(data.name || '').trim().replace(/\\s+/g, ' ');
+      var newUnitType = normalizeKategoriGas_(data.type);
+      if (!oldUnitName || !newUnitName || !newUnitType) {
+        return jsonOut_({ status: 'error', message: 'Maklumat suntingan unit tidak sah.' });
+      }
+      if (newUnitName === 'Semua Unit (Perhimpunan Sekolah)' || newUnitName.toLowerCase().indexOf('peringkat ') === 0) {
+        return jsonOut_({ status: 'error', message: 'Nama unit ini dikhaskan oleh sistem.' });
+      }
+      var uuSheet = ss.getSheetByName('Unit_Kokurikulum');
+      var uuHeaders = getSheetHeaders_(uuSheet, DB_CONFIG.SHEETS.Unit_Kokurikulum);
+      var oldUnitKey = normalizeUnitKeyGas_(oldUnitName);
+      var newUnitKey = normalizeUnitKeyGas_(newUnitName);
+      var existingUnits = readSheetRows_(ss, 'Unit_Kokurikulum');
+      var nextUnitList = [];
+      var placedNew = false;
+      for (var uui = 0; uui < existingUnits.length; uui++) {
+        var uName = pickField_(existingUnits[uui], ['name', 'namaUnit', 'unit']).replace(/\\s+/g, ' ');
+        var uType = normalizeKategoriGas_(pickField_(existingUnits[uui], ['type', 'kategori', 'kategoriUnit', 'jenis'])) || 'Kelab & Persatuan';
+        var uk = normalizeUnitKeyGas_(uName);
+        if (!uk) continue;
+        if (uk === oldUnitKey || uk === newUnitKey) {
+          if (!placedNew) {
+            nextUnitList.push({ name: newUnitName, type: newUnitType });
+            placedNew = true;
+          }
+        } else {
+          nextUnitList.push({ name: uName, type: uType });
+        }
+      }
+      if (!placedNew) {
+        nextUnitList.push({ name: newUnitName, type: newUnitType });
+      }
+      if (uuSheet.getLastRow() > 1) {
+        uuSheet.getRange(2, 1, uuSheet.getLastRow() - 1, Math.max(uuHeaders.length, uuSheet.getLastColumn())).clearContent();
+      }
+      if (nextUnitList.length > 0) {
+        var uuMatrix = nextUnitList.map(function (obj) { return writeRowByHeaders_(uuHeaders, obj); });
+        uuSheet.getRange(2, 1, uuMatrix.length, uuHeaders.length).setValues(uuMatrix);
+      }
+
+      replaceUnitInSheetCells_(ss, 'Ahli_Jawatan', DB_CONFIG.SHEETS.Ahli_Jawatan, oldUnitKey, newUnitName, 'kategori', newUnitType, false);
+      replaceUnitInSheetCells_(ss, 'Rekod_Kehadiran', DB_CONFIG.SHEETS.Rekod_Kehadiran, oldUnitKey, newUnitName, '', '', false);
+      replaceUnitInSheetCells_(ss, 'Laporan_OPR', DB_CONFIG.SHEETS.Laporan_OPR, oldUnitKey, newUnitName, 'type', newUnitType, true);
+      replaceUnitInSheetCells_(ss, 'Silibus_Unit', DB_CONFIG.SHEETS.Silibus_Unit, oldUnitKey, newUnitName, '', '', false);
+      replaceUnitInSheetCells_(ss, 'Carta_Unit', DB_CONFIG.SHEETS.Carta_Unit, oldUnitKey, newUnitName, '', '', false);
+
+      return jsonOut_({ status: 'success', message: 'Unit kokurikulum berjaya dikemas kini!' });
     }
 
     if (action === 'DELETE_UNIT') {
