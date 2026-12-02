@@ -29,6 +29,11 @@ import {
 } from '../types/ekoku';
 import { postEkokuAction } from '../services/ekokuApi';
 import { compressImageToBase64 } from '../utils/imageCompress';
+import {
+  findUnitKategori,
+  normalizeTahunLabel,
+  normalizeUnitKey,
+} from '../utils/unitCatalog';
 import { ImageWithFallback } from './ImageWithFallback';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
@@ -111,7 +116,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const filteredSmallUnits = units.filter((u) => u.type === unitBesar);
 
   useEffect(() => {
-    if (!unit && filteredSmallUnits[0]) {
+    if (
+      filteredSmallUnits.length > 0 &&
+      (!unit || !filteredSmallUnits.some((u) => normalizeUnitKey(u.name) === normalizeUnitKey(unit)))
+    ) {
       setUnit(filteredSmallUnits[0].name);
     }
   }, [unit, filteredSmallUnits]);
@@ -146,7 +154,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       : cat || 'Laporan Perjumpaan Mingguan';
 
   const filteredReports = reports.filter((r) => {
-    const matchCat = catFilter === 'Semua' || r.type === catFilter;
+    const matchCat =
+      catFilter === 'Semua' ||
+      r.type === catFilter ||
+      findUnitKategori(r.unit, units, r.type) === catFilter;
     const effectiveCategory = normalizeReportCategory(r.reportCategory);
     const matchReportType =
       reportTypeFilter === 'Semua' || effectiveCategory === reportTypeFilter;
@@ -162,19 +173,28 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   function pullAttendanceFromLog() {
     setFormError('');
-    const unitMembers = ahli.filter((a) => a.unit === unit);
-    const log = kehadiran.find((k) => k.unit === unit && k.week === week);
+    const targetUnitKey = normalizeUnitKey(unit);
+    const unitMembers = ahli.filter((a) => normalizeUnitKey(a.unit) === targetUnitKey);
+    const log = kehadiran.find(
+      (k) => normalizeUnitKey(k.unit) === targetUnitKey && k.week === week
+    );
 
     if (unitMembers.length === 0 && !log) {
       setFormError(`Tiada rekod ahli atau kehadiran ditemui untuk ${unit} (${week}).`);
       return;
     }
 
-    const absentSet = new Set(log?.absentIds || []);
+    const absentSet = new Set(
+      (log?.absentIds || []).map((id) => String(id).trim().toLowerCase())
+    );
     const calcStream = (streamName: string) => {
-      const list = unitMembers.filter((m) => m.tahun === streamName);
+      const list = unitMembers.filter(
+        (m) => normalizeTahunLabel(m.tahun, m.kelas) === streamName
+      );
       const total = list.length;
-      const present = list.filter((m) => !absentSet.has(m.studentId)).length;
+      const present = list.filter(
+        (m) => !absentSet.has(String(m.studentId || '').trim().toLowerCase())
+      ).length;
       return { present, total };
     };
 

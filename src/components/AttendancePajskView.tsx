@@ -23,7 +23,12 @@ import {
   UnitCatalogItem,
 } from '../types/ekoku';
 import { DEFAULT_SCHOOL_PROFILE, postEkokuAction } from '../services/ekokuApi';
-import { findUnitKategori } from '../utils/unitCatalog';
+import {
+  findUnitKategori,
+  normalizeStudentIc,
+  normalizeTahunLabel,
+  normalizeUnitKey,
+} from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface AttendancePajskViewProps {
@@ -59,6 +64,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
   // Member modal & delete state
   const [showMemberModal, setShowMemberModal] = useState(false);
+  const [editingOriginalId, setEditingOriginalId] = useState<string | null>(null);
+  const [editingOriginalUnit, setEditingOriginalUnit] = useState<string | null>(null);
   const [studentId, setStudentId] = useState('');
   const [studentName, setStudentName] = useState('');
   const [tahun, setTahun] = useState('Tahun 4');
@@ -94,10 +101,12 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   }
 
   const allowedUnitNames = useMemo(() => {
-    if (selectedUnit !== 'Semua') return new Set([selectedUnit]);
+    if (selectedUnit !== 'Semua') return new Set([normalizeUnitKey(selectedUnit)]);
     if (selectedMainUnit !== 'Semua') {
       return new Set(
-        units.filter((u) => u.type === selectedMainUnit).map((u) => u.name)
+        units
+          .filter((u) => u.type === selectedMainUnit)
+          .map((u) => normalizeUnitKey(u.name))
       );
     }
     return null;
@@ -105,14 +114,16 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
   const unitMembers = useMemo(
     () =>
-      allowedUnitNames ? ahli.filter((a) => allowedUnitNames.has(a.unit)) : ahli,
+      allowedUnitNames
+        ? ahli.filter((a) => allowedUnitNames.has(normalizeUnitKey(a.unit)))
+        : ahli,
     [ahli, allowedUnitNames]
   );
 
   const visibleLogs = useMemo(
     () =>
       allowedUnitNames
-        ? kehadiran.filter((k) => allowedUnitNames.has(k.unit))
+        ? kehadiran.filter((k) => allowedUnitNames.has(normalizeUnitKey(k.unit)))
         : kehadiran,
     [kehadiran, allowedUnitNames]
   );
@@ -120,7 +131,9 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const availableClasses = useMemo(() => {
     const set = new Set<string>();
     for (const m of unitMembers) {
-      if (aliranFilter !== 'Semua' && m.tahun !== aliranFilter) continue;
+      if (aliranFilter !== 'Semua' && normalizeTahunLabel(m.tahun, m.kelas) !== aliranFilter) {
+        continue;
+      }
       if (m.kelas.trim()) set.add(m.kelas.trim());
     }
     return Array.from(set).sort((a, b) =>
@@ -130,13 +143,19 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
   const visibleMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qCompact = q.replace(/[-\s]/g, '');
     return unitMembers.filter((m) => {
-      const matchAliran = aliranFilter === 'Semua' || m.tahun === aliranFilter;
+      const matchAliran =
+        aliranFilter === 'Semua' || normalizeTahunLabel(m.tahun, m.kelas) === aliranFilter;
       const matchKelas = kelasFilter === 'Semua' || m.kelas.trim() === kelasFilter;
       const matchSearch =
         !q ||
         m.name.toLowerCase().includes(q) ||
         m.studentId.toLowerCase().includes(q) ||
+        (m.noIc || '').toLowerCase().includes(q) ||
+        (Boolean(qCompact) &&
+          (normalizeStudentIc(m.studentId).toLowerCase().includes(qCompact) ||
+            normalizeStudentIc(m.noIc).toLowerCase().includes(qCompact))) ||
         m.kelas.toLowerCase().includes(q) ||
         m.unit.toLowerCase().includes(q) ||
         m.jawatan.toLowerCase().includes(q);
@@ -144,19 +163,28 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     });
   }, [unitMembers, aliranFilter, kelasFilter, searchQuery]);
 
+  const absentKeySet = useMemo(
+    () => new Set(absentIds.map((id) => normalizeStudentIc(id).toLowerCase()).filter(Boolean)),
+    [absentIds]
+  );
+
   // Per-stream stats for Tahun 4, Tahun 5, Tahun 6
   const streamStats = useMemo(() => {
     return ALIRAN_LIST.map((stream) => {
-      const list = unitMembers.filter((m) => m.tahun === stream);
+      const list = unitMembers.filter(
+        (m) => normalizeTahunLabel(m.tahun, m.kelas) === stream
+      );
       const total = list.length;
       const absent =
         selectedUnit !== 'Semua'
-          ? list.filter((m) => absentIds.includes(m.studentId)).length
+          ? list.filter((m) =>
+              absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+            ).length
           : 0;
       const hadir = Math.max(0, total - absent);
       return { stream, total, hadir, members: list };
     });
-  }, [unitMembers, absentIds, selectedUnit]);
+  }, [unitMembers, absentKeySet, selectedUnit]);
 
   // Sync existing attendance log whenever unit or week changes
   useEffect(() => {
@@ -165,8 +193,9 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
       setAttMessage('');
       return;
     }
+    const targetUnitKey = normalizeUnitKey(selectedUnit);
     const existing = kehadiran.find(
-      (k) => k.unit === selectedUnit && k.week === selectedWeek
+      (k) => normalizeUnitKey(k.unit) === targetUnitKey && k.week === selectedWeek
     );
     if (existing) {
       setAbsentIds(existing.absentIds || []);
@@ -179,15 +208,20 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
   function toggleAbsent(id: string) {
     if (selectedUnit === 'Semua') return;
+    const norm = normalizeStudentIc(id).toLowerCase();
     setAbsentIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.some((item) => normalizeStudentIc(item).toLowerCase() === norm)
+        ? prev.filter((item) => normalizeStudentIc(item).toLowerCase() !== norm)
+        : [...prev, normalizeStudentIc(id) || id]
     );
   }
 
   const totalAhli = unitMembers.length;
   const totalAbsent =
     selectedUnit !== 'Semua'
-      ? unitMembers.filter((m) => absentIds.includes(m.studentId)).length
+      ? unitMembers.filter((m) =>
+          absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+        ).length
       : 0;
   const totalHadir = Math.max(0, totalAhli - totalAbsent);
 
@@ -196,14 +230,16 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     setSavingAtt(true);
     setAttMessage('');
     try {
-      const absentMembers = unitMembers.filter((m) => absentIds.includes(m.studentId));
+      const absentMembers = unitMembers.filter((m) =>
+        absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+      );
       await postEkokuAction('SAVE_ATTENDANCE', {
         unit: selectedUnit,
         week: selectedWeek,
         date: meetingDate,
         totalAhli,
         totalHadir,
-        absentIds: absentMembers.map((m) => m.studentId),
+        absentIds: absentMembers.map((m) => normalizeStudentIc(m.noIc || m.studentId)),
         absentNames: absentMembers.map((m) => m.name),
       });
       await onRefresh();
@@ -222,7 +258,9 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   function openEditMember(m?: AhliJawatan) {
     setMemberError('');
     if (m) {
-      setStudentId(m.studentId);
+      setEditingOriginalId(m.studentId);
+      setEditingOriginalUnit(m.unit);
+      setStudentId(m.noIc || m.studentId);
       setStudentName(m.name);
       setTahun(m.tahun);
       setKelas(m.kelas);
@@ -235,7 +273,9 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
         selectedUnit !== 'Semua'
           ? selectedUnit
           : filteredSubUnits[0]?.name || '';
-      setStudentId(`M${Math.floor(2600 + Math.random() * 900)}`);
+      setEditingOriginalId(null);
+      setEditingOriginalUnit(null);
+      setStudentId('');
       setStudentName('');
       setTahun('Tahun 4');
       setKelas('4 Bestari');
@@ -253,16 +293,27 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
   async function handleSaveMember(e: React.FormEvent) {
     e.preventDefault();
-    if (!studentId.trim() || !studentName.trim() || !memberUnit.trim()) {
-      setMemberError('Sila masukkan ID murid, nama penuh dan nama unit kokurikulum.');
+    const cleanIc = normalizeStudentIc(studentId);
+    if (!cleanIc || !studentName.trim() || !memberUnit.trim()) {
+      setMemberError('Sila masukkan No. IC (ID Murid), nama penuh dan nama unit kokurikulum.');
       return;
     }
     setSavingMember(true);
     setMemberError('');
     try {
       const skorObj = JAWATAN_PAJSK.find((j) => j.label === jawatan);
+      if (
+        editingOriginalId &&
+        normalizeStudentIc(editingOriginalId).toLowerCase() !== cleanIc.toLowerCase()
+      ) {
+        await postEkokuAction('DELETE_MEMBER', {
+          studentId: editingOriginalId,
+          unit: editingOriginalUnit || memberUnit.trim(),
+        });
+      }
       await postEkokuAction('SAVE_MEMBER', {
-        studentId: studentId.trim(),
+        studentId: cleanIc,
+        noIc: cleanIc,
         name: studentName.trim(),
         tahun,
         kelas: kelas.trim(),
@@ -274,6 +325,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
       });
       await onRefresh();
       setShowMemberModal(false);
+      setEditingOriginalId(null);
+      setEditingOriginalUnit(null);
     } catch (err) {
       setMemberError(err instanceof Error ? err.message : 'Gagal menyimpan maklumat ahli.');
     } finally {
@@ -282,10 +335,12 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   }
 
   function getStudentAttendanceStats(student: AhliJawatan) {
-    const unitLogs = kehadiran.filter((k) => k.unit === student.unit);
+    const targetUnitKey = normalizeUnitKey(student.unit);
+    const unitLogs = kehadiran.filter((k) => normalizeUnitKey(k.unit) === targetUnitKey);
     const totalSessions = unitLogs.length;
+    const sid = normalizeStudentIc(student.noIc || student.studentId).toLowerCase();
     const attended = unitLogs.filter(
-      (k) => !k.absentIds.includes(student.studentId)
+      (k) => !k.absentIds.some((id) => normalizeStudentIc(id).toLowerCase() === sid)
     ).length;
     return { attended, totalSessions };
   }
@@ -536,7 +591,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari nama / ID..."
+                    placeholder="Cari nama / No. IC..."
                     className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg w-40 sm:w-44 focus:outline-none focus:border-[#0F3D5E]"
                   />
                 </div>
@@ -610,7 +665,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
               <div className="divide-y divide-slate-100">
                 {visibleMembers.map((m) => {
                   const isAbsent =
-                    selectedUnit !== 'Semua' && absentIds.includes(m.studentId);
+                    selectedUnit !== 'Semua' &&
+                    absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase());
                   return (
                     <button
                       key={`${m.studentId}-${m.unit}`}
@@ -626,7 +682,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-mono-tabular mb-0.5">
-                          <span>{m.studentId}</span>
+                          <span>{m.noIc || m.studentId}</span>
                           <span aria-hidden="true">·</span>
                           <span className="font-sans font-medium text-slate-700">
                             {m.tahun}
@@ -788,7 +844,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Cari nama murid, ID, jawatan atau unit..."
+                    placeholder="Cari nama murid, No. IC, jawatan atau unit..."
                     className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#0F3D5E]"
                   />
                 </div>
@@ -874,7 +930,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
                     <th className="py-3 px-4 w-12">Bil.</th>
-                    <th className="py-3 px-4">ID Murid</th>
+                    <th className="py-3 px-4">ID Murid (No. IC)</th>
                     <th className="py-3 px-4">Nama Penuh Murid</th>
                     <th className="py-3 px-4">Aliran & Kelas</th>
                     <th className="py-3 px-4">Unit Kokurikulum</th>
@@ -900,7 +956,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                             {idx + 1}
                           </td>
                           <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">
-                            {m.studentId}
+                            {m.noIc || m.studentId}
                           </td>
                           <td className="py-3 px-4 font-medium text-slate-900">
                             {m.name}
@@ -979,12 +1035,13 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    ID Murid / No. APDM
+                    ID Murid (No. IC)
                   </label>
                   <input
                     type="text"
                     value={studentId}
                     onChange={(e) => setStudentId(e.target.value)}
+                    placeholder="cth: 140214105121"
                     required
                     className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg"
                   />

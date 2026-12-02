@@ -20,7 +20,13 @@ import {
   UnitCatalogItem,
 } from '../types/ekoku';
 import { DEFAULT_SCHOOL_PROFILE, getBackendMode, getSavedGasUrl } from '../services/ekokuApi';
-import { deriveEffectiveUnitCatalog, findUnitKategori } from '../utils/unitCatalog';
+import {
+  deriveEffectiveUnitCatalog,
+  findUnitKategori,
+  normalizeStudentIc,
+  normalizeTahunLabel,
+  normalizeUnitKey,
+} from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface ParentCheckViewProps {
@@ -89,26 +95,35 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
     const map = new Map<string, StudentSummary>();
 
     for (const row of ahli) {
-      const existing = map.get(row.studentId) || {
-        studentId: row.studentId,
-        noIc: row.noIc,
+      const cleanNoIc = normalizeStudentIc(row.noIc);
+      const cleanSid = normalizeStudentIc(row.studentId);
+      const sid = cleanNoIc || cleanSid;
+      if (!sid) continue;
+      const mapKey = sid.toLowerCase();
+      const existing = map.get(mapKey) || {
+        studentId: sid,
+        noIc: cleanNoIc || cleanSid || undefined,
         name: row.name,
-        tahun: row.tahun,
+        tahun: normalizeTahunLabel(row.tahun, row.kelas),
         kelas: row.kelas,
         jantina: resolveJantina(row.name, row.jantina),
         units: {},
       };
 
-      if (!existing.noIc && row.noIc) {
-        existing.noIc = row.noIc;
+      if (!existing.noIc && (cleanNoIc || cleanSid)) {
+        existing.noIc = cleanNoIc || cleanSid;
       }
 
       if (row.unit.trim()) {
         const resolvedCat = findUnitKategori(row.unit, effectiveUnits, row.kategori);
-        const unitLogs = kehadiran.filter((k) => k.unit === row.unit);
+        const targetUnitKey = normalizeUnitKey(row.unit);
+        const unitLogs = kehadiran.filter(
+          (k) => normalizeUnitKey(k.unit) === targetUnitKey
+        );
         const totalSessions = unitLogs.length;
         const attended = unitLogs.filter(
-          (k) => !k.absentIds.includes(row.studentId)
+          (k) =>
+            !k.absentIds.some((id) => normalizeStudentIc(id).toLowerCase() === mapKey)
         ).length;
 
         existing.units[resolvedCat] = {
@@ -121,7 +136,7 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
         };
       }
 
-      map.set(row.studentId, existing);
+      map.set(mapKey, existing);
     }
 
     return Array.from(map.values());
@@ -133,11 +148,15 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
     if (!target) return null;
 
     return (
-      studentIndex.find(
-        (s) =>
-          (s.noIc && normalizeIc(s.noIc) === target) ||
-          normalizeIc(s.studentId) === target
-      ) || null
+      studentIndex.find((s) => {
+        const icNorm = s.noIc ? normalizeIc(s.noIc) : '';
+        const idNorm = normalizeIc(s.studentId);
+        if (icNorm === target || idNorm === target) return true;
+        if (target.length === 12 && target.startsWith('0') && icNorm === target.slice(1)) {
+          return true;
+        }
+        return false;
+      }) || null
     );
   }, [studentIndex, submittedIc]);
 
@@ -365,17 +384,19 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
                       {matchedStudent.name}
                     </h2>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 mt-1">
-                      {matchedStudent.noIc && (
-                        <>
-                          <span className="font-mono-tabular font-semibold text-slate-700">
-                            No. IC: {matchedStudent.noIc}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                        </>
-                      )}
-                      <span className="font-mono-tabular">
-                        ID: {matchedStudent.studentId}
+                      <span className="font-mono-tabular font-semibold text-slate-700">
+                        No. IC / ID: {matchedStudent.noIc || matchedStudent.studentId}
                       </span>
+                      {matchedStudent.noIc &&
+                        matchedStudent.studentId &&
+                        normalizeIc(matchedStudent.noIc) !== normalizeIc(matchedStudent.studentId) && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-tabular">
+                              ID: {matchedStudent.studentId}
+                            </span>
+                          </>
+                        )}
                       <span aria-hidden="true">·</span>
                       <span>{matchedStudent.tahun}</span>
                       <span aria-hidden="true">·</span>

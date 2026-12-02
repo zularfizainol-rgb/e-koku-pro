@@ -27,7 +27,13 @@ import {
   postEkokuAction,
   saveMembersBatch,
 } from '../services/ekokuApi';
-import { findUnitKategori, normalizeKategoriUnit } from '../utils/unitCatalog';
+import {
+  findUnitKategori,
+  normalizeKategoriUnit,
+  normalizeStudentIc,
+  normalizeTahunLabel,
+  normalizeUnitKey,
+} from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface StudentDataViewProps {
@@ -72,15 +78,15 @@ const ALIRAN_TAHUN = ['Tahun 4', 'Tahun 5', 'Tahun 6'];
 const FORMAT_COLUMNS = [
   {
     header: 'ID Murid',
-    wajib: 'Wajib / Auto IC',
-    contoh: 'M2621',
-    nota: 'Kod unik murid / No. APDM (jika kosong, sistem guna No. IC).',
+    wajib: 'Auto No. IC',
+    contoh: '140214105121',
+    nota: 'Sama dengan No. IC murid secara automatik dalam semua modul.',
   },
   {
     header: 'No. IC',
-    wajib: 'Digalakkan',
+    wajib: 'Wajib / Utama',
     contoh: '140214105121',
-    nota: 'No. Kad Pengenalan / MyKid murid (untuk semakan ibu bapa).',
+    nota: 'No. Kad Pengenalan / MyKid murid — dijadikan ID utama untuk carian & semakan.',
   },
   {
     header: 'Nama Murid',
@@ -160,6 +166,15 @@ function normalizeHeaderKey(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
+function cleanCellValue(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return '';
+    return Number.isInteger(val) ? String(val) : String(val);
+  }
+  return String(val).trim();
+}
+
 function pickColValue(n: Record<string, string>, keys: string[]): string {
   for (const key of keys) {
     if (n[key]) return n[key];
@@ -167,70 +182,141 @@ function pickColValue(n: Record<string, string>, keys: string[]): string {
   return '';
 }
 
-function normalizeTahunValue(raw: string, fallbackKelas = ''): string {
-  const cleaned = raw.trim();
-  if (cleaned) {
-    if (/^[1-6]$/.test(cleaned)) return `Tahun ${cleaned}`;
-    const dMatch = cleaned.match(/^(?:d|t|tahun|darjah)\s*([1-6])\b/i);
-    if (dMatch) return `Tahun ${dMatch[1]}`;
-    return cleaned;
+function makeDeterministicStudentId(name: string, tahun: string, kelas: string): string {
+  const basis = `${name.trim().toLowerCase().replace(/\s+/g, ' ')}|${tahun.trim().toLowerCase()}|${kelas.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+  let hash = 2166136261;
+  for (let i = 0; i < basis.length; i++) {
+    hash ^= basis.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
-  const classMatch = fallbackKelas.trim().match(/^([1-6])\b/);
-  if (classMatch) return `Tahun ${classMatch[1]}`;
-  return 'Tahun 4';
+  const unsigned = hash >>> 0;
+  return `M${unsigned.toString(36).toUpperCase().padStart(7, '0')}`;
 }
 
-function extractSheetObjects(sheet: XLSX.WorkSheet): Record<string, unknown>[] {
+interface ExtractedSheetResult {
+  sheetName: string;
+  objects: Record<string, unknown>[];
+  hasNameHeader: boolean;
+  hasUnitHeader: boolean;
+}
+
+function extractSheetObjects(sheet: XLSX.WorkSheet, sheetName: string): ExtractedSheetResult {
   const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
     defval: '',
+    raw: true,
   });
-  if (matrix.length === 0) return [];
+  if (matrix.length === 0) {
+    return { sheetName, objects: [], hasNameHeader: false, hasUnitHeader: false };
+  }
 
   // Find first row that looks like a header row (supports school title banners in top rows)
   let headerRowIdx = 0;
   const headerHints = [
     'namamurid',
+    'namapenuh',
+    'namapelajar',
     'nama',
     'idmurid',
+    'noapdm',
     'noic',
     'nokp',
+    'mykid',
+    'nomykid',
+    'nokadpengenalan',
     'unitberuniform',
     'beruniform',
+    'badanberuniform',
     'kelabpersatuan',
     'kelab',
+    'persatuan',
     'sukanpermainan',
     'sukan',
+    'permainan',
     'rumahsukan',
     'unitkokurikulum',
     'namaunit',
+    'unit',
+    'kategori',
     'kelas',
+    'tahun',
+    'aliran',
+    'darjah',
+    'tingkatan',
+    'jantina',
+    'jawatan',
+    'bil',
   ];
 
-  const scanLimit = Math.min(matrix.length, 10);
+  const scanLimit = Math.min(matrix.length, 20);
+  let bestScore = -1;
   for (let r = 0; r < scanLimit; r++) {
     const row = Array.isArray(matrix[r]) ? matrix[r] : [];
-    const normalizedCells = row.map((cell) => normalizeHeaderKey(String(cell ?? '')));
-    const hitCount = normalizedCells.filter((c) =>
-      headerHints.some((hint) => c === hint || (c.length >= 4 && c.includes(hint)))
+    const normalizedCells = row.map((cell) => normalizeHeaderKey(cleanCellValue(cell)));
+    const hitCount = normalizedCells.filter(
+      (c) => c && headerHints.some((hint) => c === hint || (c.length >= 4 && c.includes(hint)))
     ).length;
-    if (hitCount >= 2) {
+    if (hitCount >= 2 && hitCount > bestScore) {
+      bestScore = hitCount;
       headerRowIdx = r;
-      break;
+      if (hitCount >= 4) break;
     }
   }
 
+  // Propagate vertical merged cell values on data rows (e.g. merged Tahun / Kelas / Unit columns)
+  const merges = Array.isArray(sheet['!merges']) ? sheet['!merges'] : [];
+  for (const m of merges) {
+    if (m.s.r > headerRowIdx && m.s.c === m.e.c) {
+      const topVal = matrix[m.s.r]?.[m.s.c];
+      if (cleanCellValue(topVal) !== '') {
+        for (let r = m.s.r + 1; r <= m.e.r && r < matrix.length; r++) {
+          if (Array.isArray(matrix[r]) && cleanCellValue(matrix[r][m.s.c]) === '') {
+            matrix[r][m.s.c] = topVal;
+          }
+        }
+      }
+    }
+  }
+
+  const seenHeaders = new Map<string, number>();
   const headerRow = (Array.isArray(matrix[headerRowIdx]) ? matrix[headerRowIdx] : []).map(
     (cell, colIdx) => {
-      const text = String(cell ?? '').trim();
-      return text || `Col_${colIdx + 1}`;
+      const base = cleanCellValue(cell) || `Col_${colIdx + 1}`;
+      const count = seenHeaders.get(base) || 0;
+      seenHeaders.set(base, count + 1);
+      return count === 0 ? base : `${base}_${count + 1}`;
     }
+  );
+
+  const normalizedHeaders = headerRow.map((h) => normalizeHeaderKey(h));
+  const hasNameHeader = normalizedHeaders.some((h) =>
+    ['namamurid', 'namapenuh', 'namapelajar', 'nama', 'name', 'pelajar', 'murid'].includes(h)
+  );
+  const hasUnitHeader = normalizedHeaders.some((h) =>
+    [
+      'unitberuniform',
+      'beruniform',
+      'badanberuniform',
+      'kelabpersatuan',
+      'kelabdanpersatuan',
+      'kelab',
+      'persatuan',
+      'sukanpermainan',
+      'sukandanpermainan',
+      'sukan',
+      'permainan',
+      'rumahsukan',
+      'unitkokurikulum',
+      'namaunit',
+      'subunit',
+      'unit',
+    ].includes(h)
   );
 
   const objects: Record<string, unknown>[] = [];
   for (let r = headerRowIdx + 1; r < matrix.length; r++) {
     const row = Array.isArray(matrix[r]) ? matrix[r] : [];
-    const hasAnyValue = row.some((cell) => String(cell ?? '').trim() !== '');
+    const hasAnyValue = row.some((cell) => cleanCellValue(cell) !== '');
     if (!hasAnyValue) continue;
     const obj: Record<string, unknown> = {};
     headerRow.forEach((header, idx) => {
@@ -238,20 +324,25 @@ function extractSheetObjects(sheet: XLSX.WorkSheet): Record<string, unknown>[] {
     });
     objects.push(obj);
   }
-  return objects;
+  return { sheetName, objects, hasNameHeader, hasUnitHeader };
 }
 
 function resolveUploadedUnitName(
   rawUnit: string,
   expectedType: KategoriUnit,
-  catalog: UnitCatalogItem[]
+  catalog: UnitCatalogItem[],
+  discoveredMap?: Map<string, UnitCatalogItem>
 ): string {
-  const cleaned = rawUnit.trim();
-  const lower = cleaned.toLowerCase();
+  const cleaned = rawUnit.trim().replace(/\s+/g, ' ');
+  const key = normalizeUnitKey(cleaned);
   const existing = catalog.find(
-    (u) => u.type === expectedType && u.name.trim().toLowerCase() === lower
+    (u) => u.type === expectedType && normalizeUnitKey(u.name) === key
   );
-  return existing ? existing.name : cleaned;
+  if (existing) return existing.name;
+  const anyExisting = catalog.find((u) => normalizeUnitKey(u.name) === key);
+  if (anyExisting) return anyExisting.name;
+  const fromBatch = discoveredMap?.get(key);
+  return fromBatch ? fromBatch.name : cleaned;
 }
 
 function matchJawatan(rawJawatan: string): { label: string; skor: number } {
@@ -301,6 +392,8 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   const [parsedRows, setParsedRows] = useState<ParsedStudentImportRow[]>([]);
   const [discoveredCatalogUnits, setDiscoveredCatalogUnits] = useState<UnitCatalogItem[]>([]);
   const [importFileName, setImportFileName] = useState('');
+  const [importSheetSummary, setImportSheetSummary] = useState('');
+  const [isPureUnitImport, setIsPureUnitImport] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -309,7 +402,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
   // Multi-unit Student Modal (All 4 co-curricular units in one form)
   const [showModal, setShowModal] = useState(false);
-  const [studentId, setStudentId] = useState('');
+  const [editingOriginalId, setEditingOriginalId] = useState<string | null>(null);
   const [noIc, setNoIc] = useState('');
   const [studentName, setStudentName] = useState('');
   const [tahun, setTahun] = useState('Tahun 6');
@@ -330,19 +423,26 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
   const [savingStudent, setSavingStudent] = useState(false);
 
-  // Group Ahli_Jawatan rows by studentId so each student displays all 4 units cleanly
+  // Group Ahli_Jawatan rows by unified ID (No. IC) so each student displays all 4 units cleanly
   const studentProfiles = useMemo<StudentProfileRow[]>(() => {
     const map = new Map<string, StudentProfileRow>();
     for (const row of ahli) {
-      const existing = map.get(row.studentId) || {
-        studentId: row.studentId,
-        noIc: row.noIc,
+      const cleanNoIc = normalizeStudentIc(row.noIc);
+      const cleanSid = normalizeStudentIc(row.studentId);
+      const sid = cleanNoIc || cleanSid;
+      if (!sid) continue;
+      const mapKey = sid.toLowerCase();
+      const existing = map.get(mapKey) || {
+        studentId: sid,
+        noIc: cleanNoIc || cleanSid || undefined,
         name: row.name,
-        tahun: row.tahun,
+        tahun: normalizeTahunLabel(row.tahun, row.kelas),
         kelas: row.kelas,
         jantina: resolveJantina(row.name, row.jantina),
       };
-      if (!existing.noIc && row.noIc) existing.noIc = row.noIc;
+      if (!existing.noIc && (cleanNoIc || cleanSid)) {
+        existing.noIc = cleanNoIc || cleanSid;
+      }
       const resolvedCat = findUnitKategori(row.unit, units, row.kategori);
       const entry = { unit: row.unit, jawatan: row.jawatan, skor: row.skorJawatan };
 
@@ -351,7 +451,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       else if (resolvedCat === 'Sukan & Permainan') existing.sukan = entry;
       else if (resolvedCat === 'Rumah Sukan') existing.rumah = entry;
 
-      map.set(row.studentId, existing);
+      map.set(mapKey, existing);
     }
     return Array.from(map.values());
   }, [ahli, units]);
@@ -369,20 +469,25 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
   const filteredProfiles = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const qCompact = q.replace(/[-\s]/g, '');
+    const targetUnitKey = normalizeUnitKey(unitFilter);
     return studentProfiles.filter((p) => {
       const matchTahun = tahunFilter === 'Semua' || p.tahun === tahunFilter;
       const matchKelas = kelasFilter === 'Semua' || p.kelas.trim() === kelasFilter;
       const matchUnit =
         unitFilter === 'Semua' ||
-        p.beruniform?.unit === unitFilter ||
-        p.kelab?.unit === unitFilter ||
-        p.sukan?.unit === unitFilter ||
-        p.rumah?.unit === unitFilter;
+        normalizeUnitKey(p.beruniform?.unit) === targetUnitKey ||
+        normalizeUnitKey(p.kelab?.unit) === targetUnitKey ||
+        normalizeUnitKey(p.sukan?.unit) === targetUnitKey ||
+        normalizeUnitKey(p.rumah?.unit) === targetUnitKey;
       const matchQ =
         !q ||
         p.name.toLowerCase().includes(q) ||
         p.studentId.toLowerCase().includes(q) ||
         (p.noIc || '').toLowerCase().includes(q) ||
+        (Boolean(qCompact) &&
+          (normalizeStudentIc(p.studentId).toLowerCase().includes(qCompact) ||
+            normalizeStudentIc(p.noIc).toLowerCase().includes(qCompact))) ||
         p.kelas.toLowerCase().includes(q) ||
         (p.beruniform?.unit || '').toLowerCase().includes(q) ||
         (p.kelab?.unit || '').toLowerCase().includes(q) ||
@@ -423,7 +528,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
     const templateRows = [
       {
-        'ID Murid': 'M2621',
+        'ID Murid': '140214105121',
         'No. IC': '140214105121',
         'Nama Murid': 'Ahmad Zharif bin Lokman',
         Jantina: 'L',
@@ -512,26 +617,30 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   }
 
   function handleExportCurrentExcel() {
-    const exportRows = filteredProfiles.map((p) => ({
-      'ID Murid': p.studentId,
-      'No. IC': p.noIc || '',
-      'Nama Murid': p.name,
-      Jantina: p.jantina,
-      Tahun: p.tahun,
-      Kelas: p.kelas,
-      'Unit Beruniform': p.beruniform?.unit || '',
-      'Jawatan Beruniform': p.beruniform?.jawatan || '',
-      'Kelab & Persatuan': p.kelab?.unit || '',
-      'Jawatan Kelab': p.kelab?.jawatan || '',
-      'Sukan & Permainan': p.sukan?.unit || '',
-      'Jawatan Sukan': p.sukan?.jawatan || '',
-      'Rumah Sukan': p.rumah?.unit || '',
-      'Jawatan Rumah Sukan': p.rumah?.jawatan || '',
-    }));
+    const exportRows = filteredProfiles.map((p) => {
+      const unifiedId = p.noIc || p.studentId;
+      return {
+        'ID Murid': unifiedId,
+        'No. IC': unifiedId,
+        'Nama Murid': p.name,
+        Jantina: p.jantina,
+        Tahun: p.tahun,
+        Kelas: p.kelas,
+        'Unit Beruniform': p.beruniform?.unit || '',
+        'Jawatan Beruniform': p.beruniform?.jawatan || '',
+        'Kelab & Persatuan': p.kelab?.unit || '',
+        'Jawatan Kelab': p.kelab?.jawatan || '',
+        'Sukan & Permainan': p.sukan?.unit || '',
+        'Jawatan Sukan': p.sukan?.jawatan || '',
+        'Rumah Sukan': p.rumah?.unit || '',
+        'Jawatan Rumah Sukan': p.rumah?.jawatan || '',
+      };
+    });
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(exportRows);
     ws['!cols'] = [
-      { wch: 12 },
+      { wch: 16 },
+      { wch: 16 },
       { wch: 28 },
       { wch: 10 },
       { wch: 12 },
@@ -553,230 +662,320 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
     if (!file) return;
     setFeedback(null);
     setImportFileName(file.name);
+    setImportSheetSummary('');
+    setIsPureUnitImport(false);
     setDiscoveredCatalogUnits([]);
     try {
       const buffer = await file.arrayBuffer();
       const wb = XLSX.read(buffer, { type: 'array' });
-      const rawObjects =
-        wb.SheetNames.map((name) => extractSheetObjects(wb.Sheets[name])).find(
-          (rows) => rows.length > 0
-        ) || [];
+      const extractedSheets = wb.SheetNames.map((name) =>
+        extractSheetObjects(wb.Sheets[name], name)
+      ).filter((s) => s.objects.length > 0);
 
-      if (rawObjects.length === 0) {
+      // Prefer worksheets with student name columns (e.g. Tahun 4, Tahun 5, Tahun 6 tabs),
+      // excluding documentation/guide sheets like Panduan_Format
+      const studentSheets = extractedSheets.filter((s) => s.hasNameHeader);
+      const unitOnlySheets =
+        studentSheets.length === 0 ? extractedSheets.filter((s) => s.hasUnitHeader) : [];
+      const activeSheets =
+        studentSheets.length > 0
+          ? studentSheets
+          : unitOnlySheets.length > 0
+            ? unitOnlySheets
+            : extractedSheets.slice(0, 1);
+
+      const rawObjectsWithSheet = activeSheets.flatMap((s) =>
+        s.objects.map((row, rowOffset) => ({ sheetName: s.sheetName, row, rowOffset }))
+      );
+
+      if (rawObjectsWithSheet.length === 0) {
         setFeedback({
           type: 'error',
-          text: 'Fail Excel / CSV kosong. Sila pastikan helaian mengandungi baris pengepala lajur dan data.',
+          text: 'Fail Excel / CSV kosong atau format lajur tidak dapat dibaca. Pastikan baris pengepala lajur dan data hadir.',
         });
         setParsedRows([]);
         return;
       }
 
+      setImportSheetSummary(activeSheets.map((s) => s.sheetName).join(', '));
+
       const discoveredMap = new Map<string, UnitCatalogItem>();
       const registerDiscovered = (name: string, type: KategoriUnit) => {
-        const cleaned = name.trim();
+        const cleaned = name.trim().replace(/\s+/g, ' ');
         if (!cleaned) return;
-        const k = cleaned.toLowerCase();
+        const k = normalizeUnitKey(cleaned);
         if (!discoveredMap.has(k)) {
           discoveredMap.set(k, { name: cleaned, type });
         }
       };
 
-      const mapped: ParsedStudentImportRow[] = rawObjects.map((row, index) => {
-        const n: Record<string, string> = {};
-        Object.entries(row).forEach(([k, v]) => {
-          n[normalizeHeaderKey(k)] = String(v ?? '').trim();
-        });
-
-        const sNoIc = pickColValue(n, [
-          'noic',
-          'ic',
-          'nokp',
-          'kp',
-          'nokadpengenalan',
-          'kadpengenalan',
-          'mykid',
-          'nomykid',
-          'nomboric',
-          'nric',
-          'nokpengenalan',
-        ]);
-        const sName = pickColValue(n, [
-          'namamurid',
-          'namapenuh',
-          'namapelajar',
-          'nama',
-          'name',
-          'pelajar',
-          'murid',
-        ]);
-        const explicitId = pickColValue(n, [
-          'idmurid',
-          'studentid',
-          'noapdm',
-          'apdm',
-          'kodmurid',
-          'nomurid',
-          'id',
-        ]);
-        const sId =
-          explicitId ||
-          sNoIc ||
-          (sName ? `M${String(index + 1).padStart(4, '0')}` : '');
-        const sJantina = resolveJantina(
-          sName,
-          pickColValue(n, ['jantina', 'gender', 'lp', 'sex'])
-        );
-        const sKelas = pickColValue(n, ['kelas', 'class', 'namakelas', 'kelasmurid']);
-        const sTahun = normalizeTahunValue(
-          pickColValue(n, ['tahun', 'aliran', 'darjah', 'tingkatan', 'year', 'level']),
-          sKelas
-        );
-
-        const errors: string[] = [];
-        if (!sName) errors.push('Nama Murid kosong');
-
-        const entries: ParsedStudentImportRow['entries'] = [];
-
-        // 1. Unit Beruniform
-        const rawU1 = pickColValue(n, [
-          'unitberuniform',
-          'beruniform',
-          'badanberuniform',
-          'pasukanbadanberuniform',
-          'pbb',
-          'unituniform',
-          'uniform',
-          'ub',
-        ]);
-        const rawJ1 = pickColValue(n, [
-          'jawatanberuniform',
-          'jawatanbadanberuniform',
-          'jawatanpbb',
-          'jawatanuniform',
-          'jawatanub',
-        ]);
-        if (rawU1) {
-          const unitName = resolveUploadedUnitName(rawU1, 'Unit Beruniform', units);
-          const j = matchJawatan(rawJ1);
-          entries.push({
-            kategori: 'Unit Beruniform',
-            unit: unitName,
-            jawatan: j.label,
-            skorJawatan: j.skor,
+      // Handle pure Unit Catalog Excel sheets (e.g. Nama Unit + Kategori, without student names)
+      if (studentSheets.length === 0 && unitOnlySheets.length > 0) {
+        for (const { row } of rawObjectsWithSheet) {
+          const n: Record<string, string> = {};
+          Object.entries(row).forEach(([k, v]) => {
+            n[normalizeHeaderKey(k)] = cleanCellValue(v);
           });
-          registerDiscovered(unitName, 'Unit Beruniform');
-        }
-
-        // 2. Kelab & Persatuan
-        const rawU2 = pickColValue(n, [
-          'kelabpersatuan',
-          'kelabdanpersatuan',
-          'kelab',
-          'persatuan',
-          'kp',
-        ]);
-        const rawJ2 = pickColValue(n, [
-          'jawatankelab',
-          'jawatanpersatuan',
-          'jawatankelabpersatuan',
-          'jawatankp',
-        ]);
-        if (rawU2) {
-          const unitName = resolveUploadedUnitName(rawU2, 'Kelab & Persatuan', units);
-          const j = matchJawatan(rawJ2);
-          entries.push({
-            kategori: 'Kelab & Persatuan',
-            unit: unitName,
-            jawatan: j.label,
-            skorJawatan: j.skor,
-          });
-          registerDiscovered(unitName, 'Kelab & Persatuan');
-        }
-
-        // 3. Sukan & Permainan
-        const rawU3 = pickColValue(n, [
-          'sukanpermainan',
-          'sukandanpermainan',
-          'sukan',
-          'permainan',
-          '1m1s',
-          'satumuridsatusukan',
-          'sp',
-        ]);
-        const rawJ3 = pickColValue(n, [
-          'jawatansukan',
-          'jawatanpermainan',
-          'jawatansukanpermainan',
-          'jawatansp',
-          'jawatan1m1s',
-        ]);
-        if (rawU3) {
-          const unitName = resolveUploadedUnitName(rawU3, 'Sukan & Permainan', units);
-          const j = matchJawatan(rawJ3);
-          entries.push({
-            kategori: 'Sukan & Permainan',
-            unit: unitName,
-            jawatan: j.label,
-            skorJawatan: j.skor,
-          });
-          registerDiscovered(unitName, 'Sukan & Permainan');
-        }
-
-        // 4. Rumah Sukan
-        const rawU4 = pickColValue(n, ['rumahsukan', 'rumah', 'rs']);
-        const rawJ4 = pickColValue(n, ['jawatanrumahsukan', 'jawatanrumah', 'jawatanrs']);
-        if (rawU4) {
-          const unitName = resolveUploadedUnitName(rawU4, 'Rumah Sukan', units);
-          const j = matchJawatan(rawJ4);
-          entries.push({
-            kategori: 'Rumah Sukan',
-            unit: unitName,
-            jawatan: j.label,
-            skorJawatan: j.skor,
-          });
-          registerDiscovered(unitName, 'Rumah Sukan');
-        }
-
-        // Single-unit-per-row fallback (Unit Kokurikulum / Nama Unit + optional Kategori)
-        const rawSingle = pickColValue(n, [
-          'unitkokurikulum',
-          'namaunit',
-          'subunit',
-          'unit',
-          'kokurikulum',
-        ]);
-        if (entries.length === 0 && rawSingle) {
           const explicitKat = normalizeKategoriUnit(
             pickColValue(n, ['kategori', 'kategoriunit', 'unitutama', 'jenisunit', 'type', 'category'])
           );
-          const resolvedCat = explicitKat || findUnitKategori(rawSingle, units);
-          const unitName = resolveUploadedUnitName(rawSingle, resolvedCat, units);
-          const j = matchJawatan(pickColValue(n, ['jawatan', 'peranan', 'role', 'position']));
-          entries.push({
-            kategori: resolvedCat,
-            unit: unitName,
-            jawatan: j.label,
-            skorJawatan: j.skor,
+          const pairs: Array<{ cols: string[]; cat: KategoriUnit | null }> = [
+            { cols: ['unitberuniform', 'beruniform', 'badanberuniform', 'pbb', 'ub'], cat: 'Unit Beruniform' },
+            { cols: ['kelabpersatuan', 'kelabdanpersatuan', 'kelab', 'persatuan', 'kp'], cat: 'Kelab & Persatuan' },
+            { cols: ['sukanpermainan', 'sukandanpermainan', 'sukan', 'permainan', '1m1s', 'sp'], cat: 'Sukan & Permainan' },
+            { cols: ['rumahsukan', 'rumah', 'rs'], cat: 'Rumah Sukan' },
+            { cols: ['unitkokurikulum', 'namaunit', 'subunit', 'unit'], cat: explicitKat },
+          ];
+          for (const p of pairs) {
+            const val = pickColValue(n, p.cols);
+            if (val) {
+              const cat = p.cat || findUnitKategori(val, units);
+              registerDiscovered(val, cat);
+            }
+          }
+        }
+        const unitList = Array.from(discoveredMap.values());
+        setDiscoveredCatalogUnits(unitList);
+        setIsPureUnitImport(true);
+        setParsedRows([]);
+        if (unitList.length === 0) {
+          setFeedback({
+            type: 'error',
+            text: 'Tiada nama murid atau nama unit kokurikulum yang sah ditemui dalam fail ini.',
           });
-          registerDiscovered(unitName, resolvedCat);
         }
+        return;
+      }
 
-        if (entries.length === 0 && errors.length === 0) {
-          errors.push('Sekurang-kurangnya satu unit kokurikulum diperlukan');
-        }
+      const mapped: ParsedStudentImportRow[] = rawObjectsWithSheet
+        .filter(({ row }) => {
+          const vals = Object.values(row).map((v) => cleanCellValue(v).toLowerCase());
+          const firstNonEmpty = vals.find((v) => v !== '') || '';
+          return firstNonEmpty !== 'jumlah' && firstNonEmpty !== 'total';
+        })
+        .map(({ row, rowOffset }) => {
+          const n: Record<string, string> = {};
+          Object.entries(row).forEach(([k, v]) => {
+            n[normalizeHeaderKey(k)] = cleanCellValue(v);
+          });
 
-        return {
-          rowNum: index + 2,
-          studentId: sId,
-          noIc: sNoIc || undefined,
-          name: sName,
-          tahun: sTahun,
-          kelas: sKelas || '-',
-          jantina: sJantina,
-          entries,
-          errors,
-        };
-      });
+          const sNoIcRaw = pickColValue(n, [
+            'noic',
+            'ic',
+            'nokp',
+            'nokadpengenalan',
+            'kadpengenalan',
+            'mykid',
+            'nomykid',
+            'nomboric',
+            'nric',
+            'nokpengenalan',
+          ]);
+          const sName = pickColValue(n, [
+            'namamurid',
+            'namapenuh',
+            'namapelajar',
+            'nama',
+            'name',
+            'pelajar',
+            'murid',
+          ]);
+          const sKelas = pickColValue(n, ['kelas', 'class', 'namakelas', 'kelasmurid']);
+          const sTahun = normalizeTahunLabel(
+            pickColValue(n, ['tahun', 'aliran', 'darjah', 'tingkatan', 'year', 'level']),
+            sKelas
+          );
+          const explicitIdRaw = pickColValue(n, [
+            'idmurid',
+            'studentid',
+            'noapdm',
+            'apdm',
+            'kodmurid',
+            'nomurid',
+            'id',
+          ]);
+          const cleanNoIc = normalizeStudentIc(sNoIcRaw);
+          const cleanExplicitId = normalizeStudentIc(explicitIdRaw);
+          const resolvedIc = cleanNoIc || cleanExplicitId;
+          const sId =
+            resolvedIc ||
+            (sName ? makeDeterministicStudentId(sName, sTahun, sKelas) : '');
+          const sNoIc = resolvedIc;
+          const sJantina = resolveJantina(
+            sName,
+            pickColValue(n, ['jantina', 'gender', 'lp', 'sex'])
+          );
+
+          const errors: string[] = [];
+          if (!sName) errors.push('Nama Murid kosong');
+
+          const entries: ParsedStudentImportRow['entries'] = [];
+
+          // 1. Unit Beruniform
+          const rawU1 = pickColValue(n, [
+            'unitberuniform',
+            'beruniform',
+            'badanberuniform',
+            'pasukanbadanberuniform',
+            'pbb',
+            'unituniform',
+            'uniform',
+            'ub',
+          ]);
+          const rawJ1 = pickColValue(n, [
+            'jawatanberuniform',
+            'jawatanbadanberuniform',
+            'jawatanpbb',
+            'jawatanuniform',
+            'jawatanub',
+          ]);
+          if (rawU1 && rawU1 !== '-') {
+            const unitName = resolveUploadedUnitName(
+              rawU1,
+              'Unit Beruniform',
+              units,
+              discoveredMap
+            );
+            const j = matchJawatan(rawJ1);
+            entries.push({
+              kategori: 'Unit Beruniform',
+              unit: unitName,
+              jawatan: j.label,
+              skorJawatan: j.skor,
+            });
+            registerDiscovered(unitName, 'Unit Beruniform');
+          }
+
+          // 2. Kelab & Persatuan
+          const rawU2 = pickColValue(n, [
+            'kelabpersatuan',
+            'kelabdanpersatuan',
+            'kelab',
+            'persatuan',
+            'kp',
+          ]);
+          const rawJ2 = pickColValue(n, [
+            'jawatankelab',
+            'jawatanpersatuan',
+            'jawatankelabpersatuan',
+            'jawatankp',
+          ]);
+          if (rawU2 && rawU2 !== '-') {
+            const unitName = resolveUploadedUnitName(
+              rawU2,
+              'Kelab & Persatuan',
+              units,
+              discoveredMap
+            );
+            const j = matchJawatan(rawJ2);
+            entries.push({
+              kategori: 'Kelab & Persatuan',
+              unit: unitName,
+              jawatan: j.label,
+              skorJawatan: j.skor,
+            });
+            registerDiscovered(unitName, 'Kelab & Persatuan');
+          }
+
+          // 3. Sukan & Permainan
+          const rawU3 = pickColValue(n, [
+            'sukanpermainan',
+            'sukandanpermainan',
+            'sukan',
+            'permainan',
+            '1m1s',
+            'satumuridsatusukan',
+            'sp',
+          ]);
+          const rawJ3 = pickColValue(n, [
+            'jawatansukan',
+            'jawatanpermainan',
+            'jawatansukanpermainan',
+            'jawatansp',
+            'jawatan1m1s',
+          ]);
+          if (rawU3 && rawU3 !== '-') {
+            const unitName = resolveUploadedUnitName(
+              rawU3,
+              'Sukan & Permainan',
+              units,
+              discoveredMap
+            );
+            const j = matchJawatan(rawJ3);
+            entries.push({
+              kategori: 'Sukan & Permainan',
+              unit: unitName,
+              jawatan: j.label,
+              skorJawatan: j.skor,
+            });
+            registerDiscovered(unitName, 'Sukan & Permainan');
+          }
+
+          // 4. Rumah Sukan
+          const rawU4 = pickColValue(n, ['rumahsukan', 'rumah', 'rs']);
+          const rawJ4 = pickColValue(n, ['jawatanrumahsukan', 'jawatanrumah', 'jawatanrs']);
+          if (rawU4 && rawU4 !== '-') {
+            const unitName = resolveUploadedUnitName(
+              rawU4,
+              'Rumah Sukan',
+              units,
+              discoveredMap
+            );
+            const j = matchJawatan(rawJ4);
+            entries.push({
+              kategori: 'Rumah Sukan',
+              unit: unitName,
+              jawatan: j.label,
+              skorJawatan: j.skor,
+            });
+            registerDiscovered(unitName, 'Rumah Sukan');
+          }
+
+          // Single-unit-per-row fallback (Unit Kokurikulum / Nama Unit + optional Kategori)
+          const rawSingle = pickColValue(n, [
+            'unitkokurikulum',
+            'namaunit',
+            'subunit',
+            'unit',
+            'kokurikulum',
+          ]);
+          if (entries.length === 0 && rawSingle && rawSingle !== '-') {
+            const explicitKat = normalizeKategoriUnit(
+              pickColValue(n, ['kategori', 'kategoriunit', 'unitutama', 'jenisunit', 'type', 'category'])
+            );
+            const resolvedCat = explicitKat || findUnitKategori(rawSingle, units);
+            const unitName = resolveUploadedUnitName(
+              rawSingle,
+              resolvedCat,
+              units,
+              discoveredMap
+            );
+            const j = matchJawatan(pickColValue(n, ['jawatan', 'peranan', 'role', 'position']));
+            entries.push({
+              kategori: resolvedCat,
+              unit: unitName,
+              jawatan: j.label,
+              skorJawatan: j.skor,
+            });
+            registerDiscovered(unitName, resolvedCat);
+          }
+
+          if (entries.length === 0 && errors.length === 0) {
+            errors.push('Sekurang-kurangnya satu unit kokurikulum diperlukan');
+          }
+
+          return {
+            rowNum: rowOffset + 2,
+            studentId: sId,
+            noIc: sNoIc || undefined,
+            name: sName,
+            tahun: sTahun,
+            kelas: sKelas || '-',
+            jantina: sJantina,
+            entries,
+            errors,
+          };
+        });
 
       setDiscoveredCatalogUnits(Array.from(discoveredMap.values()));
       setParsedRows(mapped);
@@ -792,11 +991,39 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   const validParsedRows = parsedRows.filter((r) => r.errors.length === 0);
   const invalidParsedRows = parsedRows.filter((r) => r.errors.length > 0);
   const newUnitsToRegister = useMemo(() => {
-    const existingLower = new Set(units.map((u) => u.name.trim().toLowerCase()));
+    const existingLower = new Set(units.map((u) => normalizeUnitKey(u.name)));
     return discoveredCatalogUnits.filter(
-      (u) => !existingLower.has(u.name.trim().toLowerCase())
+      (u) => !existingLower.has(normalizeUnitKey(u.name))
     );
   }, [discoveredCatalogUnits, units]);
+
+  async function handleConfirmPureUnitImport() {
+    if (discoveredCatalogUnits.length === 0) return;
+    setImporting(true);
+    setFeedback(null);
+    try {
+      setImportProgress(`Mendaftarkan ${discoveredCatalogUnits.length} unit kokurikulum...`);
+      await postEkokuAction('SAVE_UNITS', discoveredCatalogUnits);
+      await onRefresh();
+      const totalSaved = discoveredCatalogUnits.length;
+      setDiscoveredCatalogUnits([]);
+      setIsPureUnitImport(false);
+      setImportFileName('');
+      setImportSheetSummary('');
+      setImportProgress('');
+      setFeedback({
+        type: 'success',
+        text: `Berjaya mendaftarkan ${totalSaved} unit kokurikulum sekolah ke dalam sistem dan menyegerakkannya ke semua modul.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mendaftarkan senarai unit.',
+      });
+    } finally {
+      setImporting(false);
+    }
+  }
 
   async function handleConfirmBatchImport() {
     if (validParsedRows.length === 0) return;
@@ -806,17 +1033,24 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       const uniqueUnitsMap = new Map<string, UnitCatalogItem>();
       validParsedRows.forEach((row) => {
         row.entries.forEach((e) => {
-          const key = e.unit.trim().toLowerCase();
+          const key = normalizeUnitKey(e.unit);
           if (key && !uniqueUnitsMap.has(key)) {
-            uniqueUnitsMap.set(key, { name: e.unit.trim(), type: e.kategori });
+            uniqueUnitsMap.set(key, { name: e.unit.trim().replace(/\s+/g, ' '), type: e.kategori });
           }
         });
       });
 
       const discoveredUnitsList = Array.from(uniqueUnitsMap.values());
       if (discoveredUnitsList.length > 0) {
-        setImportProgress(`Mendaftarkan ${discoveredUnitsList.length} unit kokurikulum...`);
-        await postEkokuAction('SAVE_UNITS', discoveredUnitsList);
+        setImportProgress(`Mengesahkan ${discoveredUnitsList.length} unit kokurikulum...`);
+        try {
+          await postEkokuAction('SAVE_UNITS', discoveredUnitsList);
+        } catch (unitErr) {
+          const msg = unitErr instanceof Error ? unitErr.message.toLowerCase() : '';
+          if (!msg.includes('tidak dikenali')) {
+            throw unitErr;
+          }
+        }
       }
 
       const flattenedMembers = validParsedRows.flatMap((row) =>
@@ -827,7 +1061,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           tahun: row.tahun,
           kelas: row.kelas,
           jantina: row.jantina,
-          unit: e.unit,
+          unit: e.unit.trim().replace(/\s+/g, ' '),
           kategori: e.kategori,
           jawatan: e.jawatan,
           skorJawatan: e.skorJawatan,
@@ -838,15 +1072,18 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
         setImportProgress(`Menyimpan ${curr} / ${total} penyertaan unit...`)
       );
       await onRefresh();
+      const uniqueImportedStudents = new Set(validParsedRows.map((r) => r.studentId)).size;
       setParsedRows([]);
       setDiscoveredCatalogUnits([]);
       setImportFileName('');
+      setImportSheetSummary('');
       setImportProgress('');
       setFeedback({
         type: 'success',
-        text: `Berjaya mengimport ${validParsedRows.length} murid (${flattenedMembers.length} penyertaan unit) dan mengesahkan ${discoveredUnitsList.length} unit kokurikulum sekolah.`,
+        text: `Berjaya mengimport ${uniqueImportedStudents} murid (${flattenedMembers.length} penyertaan unit) dan mengesahkan ${discoveredUnitsList.length} unit kokurikulum ke semua modul sistem.`,
       });
     } catch (err) {
+      await onRefresh().catch(() => undefined);
       setFeedback({
         type: 'error',
         text: err instanceof Error ? err.message : 'Gagal mengimport data murid.',
@@ -858,8 +1095,8 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
   function openStudentModal(profile?: StudentProfileRow) {
     if (profile) {
-      setStudentId(profile.studentId);
-      setNoIc(profile.noIc || '');
+      setEditingOriginalId(profile.studentId);
+      setNoIc(profile.noIc || profile.studentId);
       setStudentName(profile.name);
       setTahun(profile.tahun);
       setKelas(profile.kelas);
@@ -873,7 +1110,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       setUnitRumah(profile.rumah?.unit || '');
       setJawatanRumah(profile.rumah?.jawatan || 'Ahli Biasa');
     } else {
-      setStudentId(`M${Math.floor(2620 + Math.random() * 900)}`);
+      setEditingOriginalId(null);
       setNoIc('');
       setStudentName('');
       setTahun('Tahun 4');
@@ -893,7 +1130,14 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
   async function handleSaveStudentProfile(e: React.FormEvent) {
     e.preventDefault();
-    if (!studentId.trim() || !studentName.trim()) return;
+    const cleanIc = normalizeStudentIc(noIc);
+    if (!cleanIc || !studentName.trim()) {
+      setFeedback({
+        type: 'error',
+        text: 'Sila masukkan No. Kad Pengenalan (ID Murid) dan Nama Penuh Murid.',
+      });
+      return;
+    }
     const records: Array<{
       studentId: string;
       noIc?: string;
@@ -907,13 +1151,11 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       skorJawatan: number;
     }> = [];
 
-    const cleanedIc = noIc.trim() || undefined;
-
     if (unitBeruniform.trim()) {
       const j = matchJawatan(jawatanBeruniform);
       records.push({
-        studentId: studentId.trim(),
-        noIc: cleanedIc,
+        studentId: cleanIc,
+        noIc: cleanIc,
         name: studentName.trim(),
         tahun,
         kelas: kelas.trim(),
@@ -927,8 +1169,8 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
     if (unitKelab.trim()) {
       const j = matchJawatan(jawatanKelab);
       records.push({
-        studentId: studentId.trim(),
-        noIc: cleanedIc,
+        studentId: cleanIc,
+        noIc: cleanIc,
         name: studentName.trim(),
         tahun,
         kelas: kelas.trim(),
@@ -942,8 +1184,8 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
     if (unitSukan.trim()) {
       const j = matchJawatan(jawatanSukan);
       records.push({
-        studentId: studentId.trim(),
-        noIc: cleanedIc,
+        studentId: cleanIc,
+        noIc: cleanIc,
         name: studentName.trim(),
         tahun,
         kelas: kelas.trim(),
@@ -957,8 +1199,8 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
     if (unitRumah.trim()) {
       const j = matchJawatan(jawatanRumah);
       records.push({
-        studentId: studentId.trim(),
-        noIc: cleanedIc,
+        studentId: cleanIc,
+        noIc: cleanIc,
         name: studentName.trim(),
         tahun,
         kelas: kelas.trim(),
@@ -980,9 +1222,16 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
     setSavingStudent(true);
     try {
+      if (
+        editingOriginalId &&
+        normalizeStudentIc(editingOriginalId).toLowerCase() !== cleanIc.toLowerCase()
+      ) {
+        await postEkokuAction('DELETE_STUDENT', { studentId: editingOriginalId });
+      }
       await saveMembersBatch(records);
       await onRefresh();
       setShowModal(false);
+      setEditingOriginalId(null);
       setFeedback({
         type: 'success',
         text: `Maklumat lengkap murid ${studentName.trim()} (${records.length} unit) berjaya disimpan.`,
@@ -1189,6 +1438,62 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           </label>
         </div>
 
+        {/* Pure Unit List Preview */}
+        {isPureUnitImport && discoveredCatalogUnits.length > 0 && (
+          <div className="border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs">
+                <span className="font-semibold text-slate-900">
+                  Pratonton Senarai Unit: {importFileName}
+                </span>
+                {importSheetSummary && (
+                  <span className="text-slate-500 ml-2">
+                    ({importSheetSummary})
+                  </span>
+                )}
+                <span className="text-slate-500 ml-2 font-mono-tabular">
+                  · {discoveredCatalogUnits.length} unit dikesan
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDiscoveredCatalogUnits([]);
+                    setIsPureUnitImport(false);
+                    setImportFileName('');
+                    setImportSheetSummary('');
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={importing}
+                  onClick={handleConfirmPureUnitImport}
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
+                >
+                  {importing
+                    ? importProgress || 'Menyimpan...'
+                    : `Sahkan & Simpan ${discoveredCatalogUnits.length} Unit`}
+                </button>
+              </div>
+            </div>
+            <div className="p-4 flex flex-wrap gap-2 text-xs">
+              {discoveredCatalogUnits.map((u) => (
+                <div
+                  key={`${u.type}-${u.name}`}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-slate-800"
+                >
+                  <span className="font-semibold">{u.name}</span>{' '}
+                  <span className="text-slate-500">({u.type})</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Parsed Excel Preview Table */}
         {parsedRows.length > 0 && (
           <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -1197,6 +1502,11 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                 <span className="font-semibold text-slate-900">
                   Pratonton Fail: {importFileName}
                 </span>
+                {importSheetSummary && (
+                  <span className="text-slate-500 ml-2">
+                    ({importSheetSummary})
+                  </span>
+                )}
                 <span className="text-slate-500 ml-2 font-mono-tabular">
                   {validParsedRows.length} sah · {invalidParsedRows.length} ralat format · {discoveredCatalogUnits.length} unit dikesan
                 </span>
@@ -1209,6 +1519,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                     setParsedRows([]);
                     setDiscoveredCatalogUnits([]);
                     setImportFileName('');
+                    setImportSheetSummary('');
                   }}
                   className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
@@ -1222,10 +1533,18 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                 >
                   {importing
                     ? importProgress || 'Mengimport...'
-                    : `Sahkan & Simpan ${validParsedRows.length} Murid`}
+                    : `Sahkan & Simpan ${validParsedRows.length} Baris`}
                 </button>
               </div>
             </div>
+
+            {invalidParsedRows.length > 0 && (
+              <div className="px-5 py-2.5 bg-amber-50 border-b border-amber-200 text-xs text-amber-900">
+                <span className="font-semibold">
+                  Perhatian: {invalidParsedRows.length} baris mempunyai ralat dan tidak akan diimport sehingga diperbetulkan (semak lajur bertanda merah di bawah).
+                </span>
+              </div>
+            )}
 
             {newUnitsToRegister.length > 0 && (
               <div className="px-5 py-2.5 bg-sky-50/70 border-b border-slate-200 text-xs text-slate-700">
@@ -1250,11 +1569,11 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {parsedRows.map((row) => {
+                  {parsedRows.map((row, idx) => {
                     const hasError = row.errors.length > 0;
                     return (
                       <tr
-                        key={row.rowNum}
+                        key={`${row.rowNum}-${row.studentId}-${idx}`}
                         className={hasError ? 'bg-red-50/70' : 'bg-white'}
                       >
                         <td className="py-2.5 px-4 font-mono-tabular text-slate-500">
@@ -1266,6 +1585,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                           </div>
                           <div className="font-mono-tabular text-[11px] text-slate-500">
                             {row.studentId || '—'}
+                            {row.noIc && row.noIc !== row.studentId ? ` · IC: ${row.noIc}` : ''}
                           </div>
                         </td>
                         <td className="py-2.5 px-4 text-slate-600">
@@ -1345,7 +1665,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama, ID, kelas atau unit..."
+                placeholder="Cari nama, No. IC, kelas atau unit..."
                 className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0F3D5E]"
               />
             </div>
@@ -1424,7 +1744,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
-                <th className="py-3 px-5 whitespace-nowrap">ID Murid</th>
+                <th className="py-3 px-5 whitespace-nowrap">ID Murid (No. IC)</th>
                 <th className="py-3 px-4">Nama Murid & Aliran</th>
                 <th className="py-3 px-4 whitespace-nowrap">Unit Beruniform</th>
                 <th className="py-3 px-4 whitespace-nowrap">Kelab & Persatuan</th>
@@ -1444,10 +1764,12 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                 filteredProfiles.map((p) => (
                   <tr key={p.studentId} className="hover:bg-slate-50/70">
                     <td className="py-3.5 px-5 font-mono-tabular text-xs font-medium text-slate-600 whitespace-nowrap align-top">
-                      <div>{p.studentId}</div>
-                      {p.noIc && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">{p.noIc}</div>
-                      )}
+                      <div>{p.noIc || p.studentId}</div>
+                      {p.noIc &&
+                        p.studentId &&
+                        normalizeStudentIc(p.noIc) !== normalizeStudentIc(p.studentId) && (
+                          <div className="text-[11px] text-slate-400 mt-0.5">{p.studentId}</div>
+                        )}
                     </td>
                     <td className="py-3.5 px-4 align-top">
                       <div className="font-semibold text-slate-900">{p.name}</div>
@@ -1569,31 +1891,20 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
             <form onSubmit={handleSaveStudentProfile} className="p-6 space-y-5">
               {/* Maklumat Asas Murid */}
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
-                <div className="sm:col-span-3">
+                <div className="sm:col-span-5">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    ID Murid
-                  </label>
-                  <input
-                    type="text"
-                    value={studentId}
-                    onChange={(e) => setStudentId(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div className="sm:col-span-4">
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    No. Kad Pengenalan (No. IC)
+                    ID Murid / No. Kad Pengenalan (No. IC)
                   </label>
                   <input
                     type="text"
                     value={noIc}
                     onChange={(e) => setNoIc(e.target.value)}
                     placeholder="cth: 140214105121"
+                    required
                     className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg"
                   />
                 </div>
-                <div className="sm:col-span-5">
+                <div className="sm:col-span-7">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Nama Penuh Murid
                   </label>

@@ -106,7 +106,7 @@ export function deriveEffectiveUnitCatalog(data?: Partial<EkokuDataset> | null):
   const byKey = new Map<string, UnitCatalogItem>();
 
   const register = (rawName?: string, rawType?: string | null, preferExistingType = true) => {
-    const name = String(rawName || '').trim();
+    const name = String(rawName || '').trim().replace(/\s+/g, ' ');
     if (!name) return;
     if (
       name === 'Semua Unit (Perhimpunan Sekolah)' ||
@@ -170,6 +170,38 @@ export function deriveEffectiveUnitCatalog(data?: Partial<EkokuDataset> | null):
   });
 }
 
+export function normalizeUnitKey(unitName?: string | null): string {
+  return String(unitName || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export function normalizeTahunLabel(raw?: string | null, fallbackKelas = ''): string {
+  const cleaned = String(raw || '').trim();
+  if (cleaned) {
+    if (/^[1-6]$/.test(cleaned)) return `Tahun ${cleaned}`;
+    const match = cleaned.match(/^(?:d|t|tahun|darjah)?\s*([1-6])(?:\b|[a-z])/i);
+    if (match) return `Tahun ${match[1]}`;
+    return cleaned;
+  }
+  const classMatch = String(fallbackKelas || '')
+    .trim()
+    .match(/^(?:d|t|tahun|darjah)?\s*([1-6])(?:\b|[a-z])/i);
+  if (classMatch) return `Tahun ${classMatch[1]}`;
+  return 'Tahun 4';
+}
+
+export function normalizeStudentIc(raw?: string | number | null): string {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? String(Math.round(raw)) : '';
+  }
+  return String(raw)
+    .replace(/[-\s]/g, '')
+    .trim();
+}
+
 export function findUnitKategori(
   unitName: string,
   units: UnitCatalogItem[],
@@ -177,9 +209,9 @@ export function findUnitKategori(
 ): KategoriUnit {
   const explicit = normalizeKategoriUnit(explicitKategori);
   if (explicit) return explicit;
-  const cleaned = String(unitName || '').trim().toLowerCase();
+  const cleaned = normalizeUnitKey(unitName);
   if (cleaned) {
-    const found = units.find((u) => u.name.trim().toLowerCase() === cleaned);
+    const found = units.find((u) => normalizeUnitKey(u.name) === cleaned);
     if (found) return found.type;
   }
   return inferUnitKategori(unitName);

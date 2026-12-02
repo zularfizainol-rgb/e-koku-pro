@@ -94,13 +94,95 @@ const VALID_KATEGORI_SET = new Set([
   'Rumah Sukan',
 ]);
 
+function normalizeUnitKeyServer(raw?: string): string {
+  return String(raw || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeIcServer(raw?: unknown): string {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? String(Math.round(raw)) : '';
+  }
+  return String(raw).replace(/[-\s]/g, '').trim();
+}
+
+function normalizeTahunServer(raw?: string, fallbackKelas = ''): string {
+  const cleaned = String(raw || '').trim();
+  if (cleaned) {
+    if (/^[1-6]$/.test(cleaned)) return `Tahun ${cleaned}`;
+    const m = cleaned.match(/^(?:d|t|tahun|darjah)?\s*([1-6])(?:\b|[a-z])/i);
+    if (m) return `Tahun ${m[1]}`;
+    return cleaned;
+  }
+  const km = String(fallbackKelas || '').trim().match(/^(?:d|t|tahun|darjah)?\s*([1-6])(?:\b|[a-z])/i);
+  if (km) return `Tahun ${km[1]}`;
+  return 'Tahun 4';
+}
+
+function normalizeDbStudentIdsServer(db: DatabaseState): boolean {
+  let changed = false;
+  const aliasMap = new Map<string, string>();
+  const dedupedAhli: DatabaseState['ahli'] = [];
+  const rowMap = new Map<string, number>();
+
+  for (const a of db.ahli || []) {
+    const cleanIc = normalizeIcServer(a.noIc);
+    const cleanSid = normalizeIcServer(a.studentId);
+    const resolvedId = cleanIc || cleanSid;
+    if (!resolvedId) continue;
+    if (cleanSid && cleanSid.toLowerCase() !== resolvedId.toLowerCase()) {
+      aliasMap.set(cleanSid.toLowerCase(), resolvedId);
+    }
+    if (a.studentId !== resolvedId || (a.noIc || '') !== resolvedId) {
+      changed = true;
+    }
+    const unitClean = String(a.unit || '').trim().replace(/\s+/g, ' ');
+    const key = `${resolvedId.toLowerCase()}||${normalizeUnitKeyServer(unitClean)}`;
+    const nextRow = {
+      ...a,
+      studentId: resolvedId,
+      noIc: resolvedId,
+      unit: unitClean,
+      tahun: normalizeTahunServer(a.tahun, a.kelas),
+    };
+    const existingIdx = rowMap.get(key);
+    if (existingIdx !== undefined) {
+      dedupedAhli[existingIdx] = nextRow;
+      changed = true;
+    } else {
+      rowMap.set(key, dedupedAhli.length);
+      dedupedAhli.push(nextRow);
+    }
+  }
+
+  if (changed) {
+    db.ahli = dedupedAhli;
+  }
+
+  if (Array.isArray(db.kehadiran)) {
+    for (const k of db.kehadiran) {
+      if (!Array.isArray(k.absentIds)) continue;
+      k.absentIds = k.absentIds.map((rawId) => {
+        const norm = normalizeIcServer(rawId);
+        const mapped = aliasMap.get(norm.toLowerCase());
+        const finalId = mapped || norm || String(rawId || '').trim();
+        if (finalId !== rawId) changed = true;
+        return finalId;
+      });
+    }
+  }
+
+  return changed;
+}
+
 function upsertUnitEntry(db: DatabaseState, rawName?: string, rawType?: string) {
-  const name = String(rawName || '').trim();
+  const name = String(rawName || '').trim().replace(/\s+/g, ' ');
   const type = String(rawType || '').trim();
   if (!name || !VALID_KATEGORI_SET.has(type)) return;
   if (name === 'Semua Unit (Perhimpunan Sekolah)' || name.toLowerCase().startsWith('peringkat ')) return;
   if (!Array.isArray(db.units)) db.units = [];
-  const idx = db.units.findIndex((u) => u.name.trim().toLowerCase() === name.toLowerCase());
+  const targetKey = normalizeUnitKeyServer(name);
+  const idx = db.units.findIndex((u) => normalizeUnitKeyServer(u.name) === targetKey);
   if (idx !== -1) {
     db.units[idx] = { name, type };
   } else {
@@ -211,6 +293,10 @@ async function startServer() {
   app.get('/api/ekoku', (_req, res) => {
     try {
       const db = readDb();
+      if (normalizeDbStudentIdsServer(db)) {
+        writeDb(db);
+      }
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         status: 'success',
         schoolProfile: db.schoolProfile || {
@@ -433,21 +519,41 @@ async function startServer() {
 
       if (action === 'SAVE_MEMBER') {
         const m = data;
-        const idx = db.ahli.findIndex(
-          (a) => String(a.studentId) === String(m.studentId) && a.unit === m.unit
+        normalizeDbStudentIdsServer(db);
+        const cleanIc = normalizeIcServer(m?.noIc);
+        const cleanSid = normalizeIcServer(m?.studentId);
+        const targetId = cleanIc || cleanSid;
+        const targetUnit = String(m?.unit || '').trim().replace(/\s+/g, ' ');
+        const targetUnitKey = normalizeUnitKeyServer(targetUnit);
+        if (!targetId || !m?.name || !targetUnit) {
+          res.status(400).json({ status: 'error', message: 'No. IC (ID Murid), nama dan unit diperlukan.' });
+          return;
+        }
+        let idx = db.ahli.findIndex(
+          (a) =>
+            normalizeIcServer(a.studentId).toLowerCase() === targetId.toLowerCase() &&
+            normalizeUnitKeyServer(a.unit) === targetUnitKey
         );
+        if (idx === -1 && cleanSid && cleanSid.toLowerCase() !== targetId.toLowerCase()) {
+          idx = db.ahli.findIndex(
+            (a) =>
+              normalizeIcServer(a.studentId).toLowerCase() === cleanSid.toLowerCase() &&
+              normalizeUnitKeyServer(a.unit) === targetUnitKey
+          );
+        }
         const kategoriVal = m.kategori ? String(m.kategori).trim() : idx !== -1 ? db.ahli[idx].kategori : undefined;
+        const kelasVal = String(m.kelas || '').trim();
         const record = {
-          studentId: String(m.studentId),
-          noIc: m.noIc ? String(m.noIc).trim() : idx !== -1 ? db.ahli[idx].noIc : undefined,
-          name: String(m.name),
-          tahun: String(m.tahun),
-          kelas: String(m.kelas),
+          studentId: targetId,
+          noIc: targetId,
+          name: String(m.name || '').trim(),
+          tahun: normalizeTahunServer(m.tahun, kelasVal),
+          kelas: kelasVal,
           kategori: kategoriVal,
-          unit: String(m.unit),
-          jawatan: String(m.jawatan),
+          unit: targetUnit,
+          jawatan: String(m.jawatan || 'Ahli Biasa').trim(),
           skorJawatan: Number(m.skorJawatan || 2),
-          jantina: m.jantina ? String(m.jantina) : undefined,
+          jantina: m.jantina ? String(m.jantina).trim() : undefined,
         };
         if (idx !== -1) {
           db.ahli[idx] = record;
@@ -462,22 +568,44 @@ async function startServer() {
 
       if (action === 'SAVE_MEMBERS_BATCH') {
         const list = Array.isArray(data) ? data : [];
+        normalizeDbStudentIdsServer(db);
         let inserted = 0;
         let updated = 0;
-        for (const m of list) {
-          if (!m?.studentId || !m?.name || !m?.unit) continue;
-          const idx = db.ahli.findIndex(
-            (a) => String(a.studentId) === String(m.studentId) && a.unit === m.unit
+        const memberIndex = new Map<string, number>();
+        db.ahli.forEach((a, i) => {
+          memberIndex.set(
+            `${normalizeIcServer(a.studentId).toLowerCase()}||${normalizeUnitKeyServer(a.unit)}`,
+            i
           );
+        });
+        for (const m of list) {
+          if (!m?.name || !m?.unit) continue;
+          const cleanIc = normalizeIcServer(m.noIc);
+          const cleanSid = normalizeIcServer(m.studentId);
+          const targetId = cleanIc || cleanSid;
+          if (!targetId) continue;
+          const targetUnit = String(m.unit).trim().replace(/\s+/g, ' ');
+          const unitKey = normalizeUnitKeyServer(targetUnit);
+          const key = `${targetId.toLowerCase()}||${unitKey}`;
+          let idx = memberIndex.get(key) ?? -1;
+          if (idx === -1 && cleanSid && cleanSid.toLowerCase() !== targetId.toLowerCase()) {
+            const legacyKey = `${cleanSid.toLowerCase()}||${unitKey}`;
+            idx = memberIndex.get(legacyKey) ?? -1;
+            if (idx !== -1) {
+              memberIndex.delete(legacyKey);
+              memberIndex.set(key, idx);
+            }
+          }
           const kategoriVal = m.kategori ? String(m.kategori).trim() : idx !== -1 ? db.ahli[idx].kategori : undefined;
+          const kelasVal = String(m.kelas || '').trim();
           const record = {
-            studentId: String(m.studentId).trim(),
-            noIc: m.noIc ? String(m.noIc).trim() : idx !== -1 ? db.ahli[idx].noIc : undefined,
+            studentId: targetId,
+            noIc: targetId,
             name: String(m.name).trim(),
-            tahun: String(m.tahun || 'Tahun 6').trim(),
-            kelas: String(m.kelas || '').trim(),
+            tahun: normalizeTahunServer(m.tahun, kelasVal),
+            kelas: kelasVal,
             kategori: kategoriVal,
-            unit: String(m.unit).trim(),
+            unit: targetUnit,
             jawatan: String(m.jawatan || 'Ahli Biasa').trim(),
             skorJawatan: Number(m.skorJawatan || 2),
             jantina: m.jantina ? String(m.jantina).trim() : undefined,
@@ -486,6 +614,7 @@ async function startServer() {
             db.ahli[idx] = record;
             updated++;
           } else {
+            memberIndex.set(key, db.ahli.length);
             db.ahli.push(record);
             inserted++;
           }
@@ -494,7 +623,7 @@ async function startServer() {
         writeDb(db);
         res.json({
           status: 'success',
-          message: `Import selesai: ${inserted} murid baharu ditambah, ${updated} rekod dikemas kini.`,
+          message: `Import selesai: ${inserted} rekod baharu ditambah, ${updated} rekod dikemas kini.`,
         });
         return;
       }
@@ -510,7 +639,9 @@ async function startServer() {
           date: String(att.date),
           totalAhli: Number(att.totalAhli || 0),
           totalHadir: Number(att.totalHadir || 0),
-          absentIds: Array.isArray(att.absentIds) ? att.absentIds.map(String) : [],
+          absentIds: Array.isArray(att.absentIds)
+            ? att.absentIds.map((id: unknown) => normalizeIcServer(id)).filter(Boolean)
+            : [],
           absentNames: Array.isArray(att.absentNames)
             ? att.absentNames.join(', ')
             : String(att.absentNames || ''),
@@ -526,29 +657,36 @@ async function startServer() {
       }
 
       if (action === 'DELETE_STUDENT') {
-        const targetId = String(data?.studentId || '').trim();
+        const targetId = normalizeIcServer(data?.studentId).toLowerCase();
         if (!targetId) {
           res.status(400).json({ status: 'error', message: 'ID murid diperlukan.' });
           return;
         }
-        db.ahli = db.ahli.filter((a) => String(a.studentId) !== targetId);
+        db.ahli = db.ahli.filter(
+          (a) =>
+            normalizeIcServer(a.studentId).toLowerCase() !== targetId &&
+            normalizeIcServer(a.noIc).toLowerCase() !== targetId
+        );
         writeDb(db);
         res.json({ status: 'success', message: 'Rekod murid berjaya dipadam.' });
         return;
       }
 
       if (action === 'DELETE_MEMBER') {
-        const targetId = String(data?.studentId || '').trim();
-        const targetUnit = String(data?.unit || '').trim();
+        const targetId = normalizeIcServer(data?.studentId).toLowerCase();
+        const targetUnit = normalizeUnitKeyServer(data?.unit);
         if (!targetId) {
           res.status(400).json({ status: 'error', message: 'ID ahli diperlukan.' });
           return;
         }
-        db.ahli = db.ahli.filter((a) =>
-          targetUnit
-            ? !(String(a.studentId) === targetId && a.unit === targetUnit)
-            : String(a.studentId) !== targetId
-        );
+        db.ahli = db.ahli.filter((a) => {
+          const matchStudent =
+            normalizeIcServer(a.studentId).toLowerCase() === targetId ||
+            normalizeIcServer(a.noIc).toLowerCase() === targetId;
+          return targetUnit
+            ? !(matchStudent && normalizeUnitKeyServer(a.unit) === targetUnit)
+            : !matchStudent;
+        });
         writeDb(db);
         res.json({ status: 'success', message: 'Rekod ahli berjaya dipadam.' });
         return;
@@ -568,8 +706,9 @@ async function startServer() {
         res.status(400).json({ status: 'error', message: 'URL GAS tidak sah.' });
         return;
       }
-      const upstream = await fetch(targetUrl, { redirect: 'follow' });
+      const upstream = await fetch(targetUrl, { redirect: 'follow', cache: 'no-store' });
       const text = await upstream.text();
+      res.setHeader('Cache-Control', 'no-store');
       res.type('application/json').send(text);
     } catch (err) {
       res.status(502).json({ status: 'error', message: `Gagal menghubungi GAS: ${String(err)}` });

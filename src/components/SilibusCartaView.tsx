@@ -16,6 +16,7 @@ import {
 } from '../types/ekoku';
 import { postEkokuAction } from '../services/ekokuApi';
 import { compressImageToBase64, readFileAsBase64 } from '../utils/imageCompress';
+import { normalizeUnitKey } from '../utils/unitCatalog';
 import { ImageWithFallback } from './ImageWithFallback';
 
 interface SilibusCartaViewProps {
@@ -82,7 +83,8 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
       setPdfName('');
       return;
     }
-    const unitRows = silibus.filter((s) => s.unit === selectedUnit);
+    const targetUnitKey = normalizeUnitKey(selectedUnit);
+    const unitRows = silibus.filter((s) => normalizeUnitKey(s.unit) === targetUnitKey);
     const merged: EditableTopic[] = MINGGU_OPTIONS.map((w) => {
       const found = unitRows.find((r) => r.week === w);
       return {
@@ -98,8 +100,14 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
     setFeedback('');
   }, [selectedUnit, silibus]);
 
-  const currentPdfUrl = silibus.find((s) => s.unit === selectedUnit && s.pdfUrl)?.pdfUrl || '';
-  const currentCarta = carta.find((c) => c.unit === selectedUnit);
+  const targetSelectedUnitKey = normalizeUnitKey(selectedUnit);
+  const currentPdfUrl =
+    silibus.find(
+      (s) => normalizeUnitKey(s.unit) === targetSelectedUnitKey && s.pdfUrl
+    )?.pdfUrl || '';
+  const currentCarta = carta.find(
+    (c) => normalizeUnitKey(c.unit) === targetSelectedUnitKey
+  );
 
   function updateTopic(idx: number, patch: Partial<EditableTopic>) {
     setTopics((prev) => prev.map((t, i) => (i === idx ? { ...t, ...patch } : t)));

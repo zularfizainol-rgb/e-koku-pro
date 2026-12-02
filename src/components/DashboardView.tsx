@@ -19,7 +19,12 @@ import {
   resolveJantina,
 } from '../types/ekoku';
 import { DEFAULT_SCHOOL_PROFILE } from '../services/ekokuApi';
-import { deriveEffectiveUnitCatalog, findUnitKategori } from '../utils/unitCatalog';
+import {
+  deriveEffectiveUnitCatalog,
+  findUnitKategori,
+  normalizeTahunLabel,
+  normalizeUnitKey,
+} from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface DashboardViewProps {
@@ -84,11 +89,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       { studentId: string; name: string; tahun: string; jantina: 'L' | 'P' }
     >();
     for (const row of data.ahli) {
-      if (!map.has(row.studentId)) {
-        map.set(row.studentId, {
-          studentId: row.studentId,
+      const sid = String(row.studentId || '').trim();
+      if (!sid) continue;
+      const key = sid.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          studentId: sid,
           name: row.name,
-          tahun: row.tahun,
+          tahun: normalizeTahunLabel(row.tahun, row.kelas),
           jantina: resolveJantina(row.name, row.jantina),
         });
       }
@@ -120,7 +128,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       const registeredIds = new Set(
         data.ahli
           .filter((a) => findUnitKategori(a.unit, effectiveUnits, a.kategori) === cat)
-          .map((a) => a.studentId)
+          .map((a) => String(a.studentId || '').trim().toLowerCase())
+          .filter(Boolean)
       );
       const count = registeredIds.size;
       const pct =
@@ -135,11 +144,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const distributionRows = useMemo(() => {
     const units = effectiveUnits.filter((u) => u.type === distUnitBesar);
     return units.map((u) => {
-      const members = data.ahli.filter((a) => a.unit === u.name);
+      const targetKey = normalizeUnitKey(u.name);
+      const members = data.ahli.filter((a) => normalizeUnitKey(a.unit) === targetKey);
       const countStream = (stream: string, gender: 'L' | 'P') =>
         members.filter(
           (m) =>
-            m.tahun === stream && resolveJantina(m.name, m.jantina) === gender
+            normalizeTahunLabel(m.tahun, m.kelas) === stream &&
+            resolveJantina(m.name, m.jantina) === gender
         ).length;
 
       const t4L = countStream('Tahun 4', 'L');
@@ -167,9 +178,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const attendanceTableRows = useMemo(() => {
     const units = effectiveUnits.filter((u) => u.type === attUnitBesar);
     return units.map((u) => {
-      const members = data.ahli.filter((a) => a.unit === u.name);
+      const targetKey = normalizeUnitKey(u.name);
+      const members = data.ahli.filter((a) => normalizeUnitKey(a.unit) === targetKey);
       const unitLogs = data.kehadiran
-        .filter((k) => k.unit === u.name)
+        .filter((k) => normalizeUnitKey(k.unit) === targetKey)
         .sort((a, b) => b.date.localeCompare(a.date));
 
       const targetLog =
@@ -177,16 +189,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           ? unitLogs[0]
           : unitLogs.find((k) => k.week === attWeek);
 
-      const absentSet = new Set(targetLog?.absentIds || []);
+      const absentSet = new Set(
+        (targetLog?.absentIds || []).map((id) => String(id).trim().toLowerCase())
+      );
       const hasLog = Boolean(targetLog);
 
       const countPresent = (stream: string, gender: 'L' | 'P') => {
         if (!hasLog) return null;
         return members.filter(
           (m) =>
-            m.tahun === stream &&
+            normalizeTahunLabel(m.tahun, m.kelas) === stream &&
             resolveJantina(m.name, m.jantina) === gender &&
-            !absentSet.has(m.studentId)
+            !absentSet.has(String(m.studentId || '').trim().toLowerCase())
         ).length;
       };
 
@@ -231,11 +245,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const oprMatrix = useMemo(() => {
     return oprMatrixUnits.map((u) => {
+      const targetKey = normalizeUnitKey(u.name);
       const cells = MINGGU_OPTIONS.map((w) => {
         const rep =
           data.reports.find(
             (r) =>
-              r.unit === u.name &&
+              normalizeUnitKey(r.unit) === targetKey &&
               r.week === w &&
               (!r.reportCategory || r.reportCategory === 'Laporan Perjumpaan Mingguan')
           ) || null;

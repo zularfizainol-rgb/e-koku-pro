@@ -28,13 +28,16 @@ interface LocalDbState {
 
 const VALID_KATEGORI_SET = new Set<KategoriUnit>(KATEGORI_UNIT_LIST);
 
+import { normalizeStudentIc, normalizeTahunLabel, normalizeUnitKey } from './unitCatalog';
+
 function upsertStaticUnit(db: LocalDbState, rawName?: string, rawType?: string) {
-  const name = String(rawName || '').trim();
+  const name = String(rawName || '').trim().replace(/\s+/g, ' ');
   const type = String(rawType || '').trim() as KategoriUnit;
   if (!name || !VALID_KATEGORI_SET.has(type)) return;
   if (name === 'Semua Unit (Perhimpunan Sekolah)' || name.toLowerCase().startsWith('peringkat ')) return;
   if (!Array.isArray(db.units)) db.units = [];
-  const idx = db.units.findIndex((u) => u.name.trim().toLowerCase() === name.toLowerCase());
+  const targetKey = normalizeUnitKey(name);
+  const idx = db.units.findIndex((u) => normalizeUnitKey(u.name) === targetKey);
   if (idx !== -1) {
     db.units[idx] = { name, type };
   } else {
@@ -111,20 +114,89 @@ function readStaticDb(): LocalDbState {
     // Ignore corrupt JSON
   }
   const seed = buildInitialStaticDb();
-  writeStaticDb(seed);
+  writeStaticDb(seed, true);
   return seed;
 }
 
-function writeStaticDb(db: LocalDbState): void {
+function writeStaticDb(db: LocalDbState, silent = false): void {
   try {
     localStorage.setItem(STORAGE_STATIC_DB_KEY, JSON.stringify(db));
-  } catch {
-    // Ignore quota limits
+  } catch (err) {
+    if (!silent) {
+      throw new Error(
+        'Ruang simpanan pelayar penuh. Sila sambungkan Google Sheets di Tetapan & GAS untuk menyimpan data berskala penuh.'
+      );
+    }
+    void err;
   }
+}
+
+function normalizeStaticStudentIds(db: LocalDbState): boolean {
+  let changed = false;
+  const aliasMap = new Map<string, string>();
+  const dedupedAhli: AhliJawatan[] = [];
+  const rowMap = new Map<string, number>();
+
+  for (const a of db.ahli || []) {
+    const cleanIc = normalizeStudentIc(a.noIc);
+    const cleanSid = normalizeStudentIc(a.studentId);
+    const resolvedId = cleanIc || cleanSid;
+    if (!resolvedId) continue;
+    const resolvedNoIc = cleanIc || cleanSid;
+    if (cleanSid && cleanSid.toLowerCase() !== resolvedId.toLowerCase()) {
+      aliasMap.set(cleanSid.toLowerCase(), resolvedId);
+    }
+    if (
+      a.studentId !== resolvedId ||
+      (a.noIc || '') !== resolvedNoIc
+    ) {
+      changed = true;
+    }
+    const unitClean = String(a.unit || '').trim().replace(/\s+/g, ' ');
+    const key = `${resolvedId.toLowerCase()}||${normalizeUnitKey(unitClean)}`;
+    const nextRow: AhliJawatan = {
+      ...a,
+      studentId: resolvedId,
+      noIc: resolvedNoIc,
+      unit: unitClean,
+      tahun: normalizeTahunLabel(a.tahun, a.kelas),
+    };
+    const existingIdx = rowMap.get(key);
+    if (existingIdx !== undefined) {
+      dedupedAhli[existingIdx] = nextRow;
+      changed = true;
+    } else {
+      rowMap.set(key, dedupedAhli.length);
+      dedupedAhli.push(nextRow);
+    }
+  }
+
+  if (changed) {
+    db.ahli = dedupedAhli;
+  }
+
+  if (Array.isArray(db.kehadiran)) {
+    for (const k of db.kehadiran) {
+      if (!Array.isArray(k.absentIds)) continue;
+      const nextAbsent = k.absentIds.map((rawId) => {
+        const norm = normalizeStudentIc(rawId);
+        const mapped = aliasMap.get(norm.toLowerCase());
+        const finalId = mapped || norm || String(rawId || '').trim();
+        if (finalId !== rawId) changed = true;
+        return finalId;
+      });
+      k.absentIds = nextAbsent;
+    }
+  }
+
+  return changed;
 }
 
 export function getStaticDataset(): EkokuDataset {
   const db = readStaticDb();
+  if (normalizeStaticStudentIds(db)) {
+    writeStaticDb(db, true);
+  }
   return {
     status: 'success',
     schoolProfile: db.schoolProfile,
@@ -289,26 +361,51 @@ export function applyStaticAction<T = Record<string, unknown>>(
 
   if (action === 'SAVE_MEMBER' || action === 'SAVE_MEMBERS_BATCH') {
     const list = action === 'SAVE_MEMBERS_BATCH' ? (Array.isArray(data) ? data : []) : [data];
-    for (const m of list) {
-      if (!m?.studentId || !m?.name || !m?.unit) continue;
-      const idx = db.ahli.findIndex(
-        (a) => String(a.studentId) === String(m.studentId) && a.unit === m.unit
+    normalizeStaticStudentIds(db);
+    const memberIndex = new Map<string, number>();
+    db.ahli.forEach((a, i) => {
+      memberIndex.set(
+        `${normalizeStudentIc(a.studentId).toLowerCase()}||${normalizeUnitKey(a.unit)}`,
+        i
       );
+    });
+    for (const m of list) {
+      if (!m?.name || !m?.unit) continue;
+      const cleanNoIc = normalizeStudentIc(m.noIc);
+      const cleanSid = normalizeStudentIc(m.studentId);
+      const targetId = cleanNoIc || cleanSid;
+      if (!targetId) continue;
+      const targetUnit = String(m.unit).trim().replace(/\s+/g, ' ');
+      const unitKey = normalizeUnitKey(targetUnit);
+      const key = `${targetId.toLowerCase()}||${unitKey}`;
+      let idx = memberIndex.get(key) ?? -1;
+      if (idx === -1 && cleanSid && cleanSid.toLowerCase() !== targetId.toLowerCase()) {
+        const legacyKey = `${cleanSid.toLowerCase()}||${unitKey}`;
+        idx = memberIndex.get(legacyKey) ?? -1;
+        if (idx !== -1) {
+          memberIndex.delete(legacyKey);
+          memberIndex.set(key, idx);
+        }
+      }
       const kategoriVal = m.kategori ? String(m.kategori).trim() : idx !== -1 ? db.ahli[idx].kategori : undefined;
+      const kelasVal = String(m.kelas || '').trim();
       const record: AhliJawatan = {
-        studentId: String(m.studentId).trim(),
-        noIc: m.noIc ? String(m.noIc).trim() : idx !== -1 ? db.ahli[idx].noIc : undefined,
+        studentId: targetId,
+        noIc: targetId,
         name: String(m.name).trim(),
-        tahun: String(m.tahun || 'Tahun 6').trim(),
-        kelas: String(m.kelas || '').trim(),
+        tahun: normalizeTahunLabel(m.tahun, kelasVal),
+        kelas: kelasVal,
         kategori: kategoriVal,
-        unit: String(m.unit).trim(),
+        unit: targetUnit,
         jawatan: String(m.jawatan || 'Ahli Biasa').trim(),
         skorJawatan: Number(m.skorJawatan || 2),
         jantina: m.jantina ? String(m.jantina).trim() : undefined,
       };
       if (idx !== -1) db.ahli[idx] = record;
-      else db.ahli.push(record);
+      else {
+        memberIndex.set(key, db.ahli.length);
+        db.ahli.push(record);
+      }
       upsertStaticUnit(db, record.unit, record.kategori);
     }
     writeStaticDb(db);
@@ -316,13 +413,16 @@ export function applyStaticAction<T = Record<string, unknown>>(
   }
 
   if (action === 'DELETE_STUDENT' || action === 'DELETE_MEMBER') {
-    const targetId = String(data?.studentId || '').trim();
-    const targetUnit = action === 'DELETE_MEMBER' ? String(data?.unit || '').trim() : '';
-    db.ahli = db.ahli.filter((a) =>
-      targetUnit
-        ? !(String(a.studentId) === targetId && a.unit === targetUnit)
-        : String(a.studentId) !== targetId
-    );
+    const targetId = normalizeStudentIc(data?.studentId).toLowerCase();
+    const targetUnit = action === 'DELETE_MEMBER' ? normalizeUnitKey(data?.unit) : '';
+    db.ahli = db.ahli.filter((a) => {
+      const matchStudent =
+        normalizeStudentIc(a.studentId).toLowerCase() === targetId ||
+        normalizeStudentIc(a.noIc).toLowerCase() === targetId;
+      return targetUnit
+        ? !(matchStudent && normalizeUnitKey(a.unit) === targetUnit)
+        : !matchStudent;
+    });
     writeStaticDb(db);
     return { status: 'success', message: 'Rekod ahli dipadam.' } as { status: string; message?: string } & T;
   }

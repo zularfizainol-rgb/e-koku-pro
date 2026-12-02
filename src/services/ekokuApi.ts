@@ -59,10 +59,14 @@ export function saveLocalSchoolProfile(profile: SchoolProfile): void {
 
 async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
   try {
-    const proxyRes = await fetch(`/api/gas-proxy?url=${encodeURIComponent(gasUrl)}`, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-    });
+    const proxyRes = await fetch(
+      `/api/gas-proxy?url=${encodeURIComponent(gasUrl)}&_t=${Date.now()}`,
+      {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      }
+    );
     if (proxyRes.ok) {
       const contentType = proxyRes.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
@@ -81,8 +85,10 @@ async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
 
   let directRes: Response;
   try {
-    directRes = await fetch(gasUrl, {
+    const sep = gasUrl.includes('?') ? '&' : '?';
+    directRes = await fetch(`${gasUrl}${sep}_t=${Date.now()}`, {
       method: 'GET',
+      cache: 'no-store',
       redirect: 'follow',
     });
   } catch {
@@ -119,6 +125,7 @@ async function fetchGasPost<T = Record<string, unknown>>(
   try {
     const proxyRes = await fetch('/api/gas-proxy', {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: gasUrl, payload }),
     });
@@ -142,6 +149,7 @@ async function fetchGasPost<T = Record<string, unknown>>(
   try {
     directRes = await fetch(gasUrl, {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify(payload),
       redirect: 'follow',
@@ -234,9 +242,11 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
     staticHostFallbackActive = false;
     const [data, localProfileRes] = await Promise.all([
       fetchGasGet(gasUrl),
-      fetch('/api/ekoku', { method: 'GET', headers: { Accept: 'application/json' } }).catch(
-        () => null
-      ),
+      fetch('/api/ekoku', {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      }).catch(() => null),
     ]);
 
     let schoolProfile = data.schoolProfile || getLocalSchoolProfile();
@@ -260,6 +270,7 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
   try {
     const res = await fetch('/api/ekoku', {
       method: 'GET',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
     });
     const contentType = res.headers.get('content-type') || '';
@@ -362,11 +373,30 @@ export async function saveMembersBatch(
   const gasUrl = getSavedGasUrl();
 
   if (mode === 'gas' && gasUrl) {
-    const chunkSize = 40;
+    const chunkSize = 250;
+    let savedSoFar = 0;
     for (let i = 0; i < members.length; i += chunkSize) {
       const chunk = members.slice(i, i + chunkSize);
-      await fetchGasPost(gasUrl, { action: 'SAVE_MEMBERS_BATCH', data: chunk });
-      onProgress?.(Math.min(i + chunk.length, members.length), members.length);
+      try {
+        await fetchGasPost(gasUrl, { action: 'SAVE_MEMBERS_BATCH', data: chunk });
+      } catch (firstErr) {
+        try {
+          await new Promise((r) => setTimeout(r, 800));
+          await fetchGasPost(gasUrl, { action: 'SAVE_MEMBERS_BATCH', data: chunk });
+        } catch (retryErr) {
+          const reason =
+            retryErr instanceof Error
+              ? retryErr.message
+              : firstErr instanceof Error
+                ? firstErr.message
+                : 'Ralat sambungan GAS';
+          throw new Error(
+            `Sebahagian data berhenti selepas ${savedSoFar}/${members.length} rekod disimpan: ${reason}`
+          );
+        }
+      }
+      savedSoFar = Math.min(i + chunk.length, members.length);
+      onProgress?.(savedSoFar, members.length);
     }
     return {
       status: 'success',
@@ -382,6 +412,7 @@ export async function saveMembersBatch(
 
   const res = await fetch('/api/ekoku', {
     method: 'POST',
+    cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'SAVE_MEMBERS_BATCH', data: members }),
   });
