@@ -1,8 +1,17 @@
 import { EkokuDataset, SchoolProfile } from '../types/ekoku';
+import { applyStaticAction, getStaticDataset } from '../utils/localFallbackDb';
 
 const STORAGE_GAS_URL_KEY = 'ekoku_pro_gas_url';
 const STORAGE_MODE_KEY = 'ekoku_pro_backend_mode';
 const STORAGE_SCHOOL_KEY = 'ekoku_pro_school_profile';
+
+const ENV_GAS_URL = (import.meta.env.VITE_GAS_URL || '').trim();
+
+let staticHostFallbackActive = false;
+
+export function isStaticFallbackMode(): boolean {
+  return staticHostFallbackActive;
+}
 
 export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
@@ -14,7 +23,7 @@ export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
 export type BackendMode = 'local' | 'gas';
 
 export function getSavedGasUrl(): string {
-  return localStorage.getItem(STORAGE_GAS_URL_KEY) || '';
+  return localStorage.getItem(STORAGE_GAS_URL_KEY) || ENV_GAS_URL;
 }
 
 export function saveGasUrl(url: string): void {
@@ -23,7 +32,9 @@ export function saveGasUrl(url: string): void {
 
 export function getBackendMode(): BackendMode {
   const saved = localStorage.getItem(STORAGE_MODE_KEY);
-  return saved === 'gas' && getSavedGasUrl() ? 'gas' : 'local';
+  if (saved === 'gas' && getSavedGasUrl()) return 'gas';
+  if (!saved && ENV_GAS_URL) return 'gas';
+  return 'local';
 }
 
 export function setBackendMode(mode: BackendMode): void {
@@ -47,7 +58,6 @@ export function saveLocalSchoolProfile(profile: SchoolProfile): void {
 }
 
 async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
-  // Try server proxy first (when Node server is running), then fall back to direct CORS fetch
   try {
     const proxyRes = await fetch(`/api/gas-proxy?url=${encodeURIComponent(gasUrl)}`, {
       method: 'GET',
@@ -67,7 +77,6 @@ async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
     if (err instanceof Error && err.message.startsWith('Ralat daripada Google Apps Script')) {
       throw err;
     }
-    // Proxy unavailable (e.g. static hosting) -> try direct fetch
   }
 
   const directRes = await fetch(gasUrl, {
@@ -106,12 +115,10 @@ async function fetchGasPost<T = Record<string, unknown>>(
     }
   } catch (err) {
     if (err instanceof Error && err.message !== 'Failed to fetch') {
-      // If proxy responded with an explicit GAS error, rethrow it
       if (!err.message.includes('JSON')) throw err;
     }
   }
 
-  // Direct CORS POST to GAS (text/plain avoids preflight OPTIONS)
   const directRes = await fetch(gasUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -142,21 +149,45 @@ export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolP
     return saved;
   }
 
-  const res = await fetch('/api/ekoku', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'SAVE_SCHOOL_PROFILE', data: profile }),
-  });
-  if (!res.ok) {
-    throw new Error(`Ralat pelayan (${res.status})`);
+  try {
+    const res = await fetch('/api/ekoku', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'SAVE_SCHOOL_PROFILE', data: profile }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
+      staticHostFallbackActive = true;
+      const fallback = applyStaticAction<{ schoolProfile?: SchoolProfile }>(
+        'SAVE_SCHOOL_PROFILE',
+        profile
+      );
+      const saved: SchoolProfile = fallback.schoolProfile || profile;
+      saveLocalSchoolProfile(saved);
+      return saved;
+    }
+    if (!res.ok) {
+      throw new Error(`Ralat pelayan (${res.status})`);
+    }
+    const json = await res.json();
+    if (json.status === 'error') {
+      throw new Error(json.message || 'Gagal menyimpan profil sekolah.');
+    }
+    const saved: SchoolProfile = json.schoolProfile || profile;
+    saveLocalSchoolProfile(saved);
+    return saved;
+  } catch (err) {
+    if (staticHostFallbackActive) {
+      const fallback = applyStaticAction<{ schoolProfile?: SchoolProfile }>(
+        'SAVE_SCHOOL_PROFILE',
+        profile
+      );
+      const saved: SchoolProfile = fallback.schoolProfile || profile;
+      saveLocalSchoolProfile(saved);
+      return saved;
+    }
+    throw err;
   }
-  const json = await res.json();
-  if (json.status === 'error') {
-    throw new Error(json.message || 'Gagal menyimpan profil sekolah.');
-  }
-  const saved: SchoolProfile = json.schoolProfile || profile;
-  saveLocalSchoolProfile(saved);
-  return saved;
 }
 
 export async function fetchEkokuData(): Promise<EkokuDataset> {
@@ -164,6 +195,7 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
   const gasUrl = getSavedGasUrl();
 
   if (mode === 'gas' && gasUrl) {
+    staticHostFallbackActive = false;
     const [data, localProfileRes] = await Promise.all([
       fetchGasGet(gasUrl),
       fetch('/api/ekoku', { method: 'GET', headers: { Accept: 'application/json' } }).catch(
@@ -173,34 +205,54 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
 
     let schoolProfile = data.schoolProfile || getLocalSchoolProfile();
     if (!data.schoolProfile && localProfileRes && localProfileRes.ok) {
-      try {
-        const localJson = await localProfileRes.json();
-        if (localJson.schoolProfile) {
-          schoolProfile = localJson.schoolProfile;
+      const ct = localProfileRes.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        try {
+          const localJson = await localProfileRes.json();
+          if (localJson.schoolProfile) {
+            schoolProfile = localJson.schoolProfile;
+          }
+        } catch {
+          // Fallback to localStorage
         }
-      } catch {
-        // Fallback to localStorage
       }
     }
     saveLocalSchoolProfile(schoolProfile);
     return { ...data, schoolProfile };
   }
 
-  const res = await fetch('/api/ekoku', {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-  });
-  if (!res.ok) {
-    throw new Error(`Ralat pelayan (${res.status})`);
+  try {
+    const res = await fetch('/api/ekoku', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    const contentType = res.headers.get('content-type') || '';
+
+    // Static hosting (404 or SPA HTML fallback) -> seamlessly switch to local browser storage
+    if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
+      staticHostFallbackActive = true;
+      return getStaticDataset();
+    }
+
+    if (!res.ok) {
+      throw new Error(`Ralat pelayan (${res.status})`);
+    }
+    staticHostFallbackActive = false;
+    const json = (await res.json()) as EkokuDataset;
+    if (json.schoolProfile) {
+      saveLocalSchoolProfile(json.schoolProfile);
+    }
+    return {
+      ...json,
+      schoolProfile: json.schoolProfile || getLocalSchoolProfile(),
+    };
+  } catch (err) {
+    if (err instanceof TypeError) {
+      staticHostFallbackActive = true;
+      return getStaticDataset();
+    }
+    throw err;
   }
-  const json = (await res.json()) as EkokuDataset;
-  if (json.schoolProfile) {
-    saveLocalSchoolProfile(json.schoolProfile);
-  }
-  return {
-    ...json,
-    schoolProfile: json.schoolProfile || getLocalSchoolProfile(),
-  };
 }
 
 export async function postEkokuAction<T = Record<string, unknown>>(
@@ -227,11 +279,20 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     return fetchGasPost<T>(gasUrl, payload);
   }
 
+  if (staticHostFallbackActive) {
+    return applyStaticAction<T>(action, data);
+  }
+
   const res = await fetch('/api/ekoku', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+  const contentType = res.headers.get('content-type') || '';
+  if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
+    staticHostFallbackActive = true;
+    return applyStaticAction<T>(action, data);
+  }
   if (!res.ok) {
     throw new Error(`Ralat pelayan (${res.status})`);
   }
@@ -272,11 +333,24 @@ export async function saveMembersBatch(
     };
   }
 
+  if (staticHostFallbackActive) {
+    const res = applyStaticAction('SAVE_MEMBERS_BATCH', members);
+    onProgress?.(members.length, members.length);
+    return res;
+  }
+
   const res = await fetch('/api/ekoku', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action: 'SAVE_MEMBERS_BATCH', data: members }),
   });
+  const contentType = res.headers.get('content-type') || '';
+  if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
+    staticHostFallbackActive = true;
+    const fallback = applyStaticAction('SAVE_MEMBERS_BATCH', members);
+    onProgress?.(members.length, members.length);
+    return fallback;
+  }
   if (!res.ok) {
     throw new Error(`Ralat pelayan (${res.status})`);
   }

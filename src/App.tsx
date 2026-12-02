@@ -16,6 +16,7 @@ import { EkokuDataset, LaporanOPR, PerananPengguna } from './types/ekoku';
 import {
   fetchEkokuData,
   getBackendMode,
+  isStaticFallbackMode,
   saveGasUrl,
   setBackendMode,
 } from './services/ekokuApi';
@@ -388,12 +389,36 @@ export default function App() {
           {error && (
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
               <p className="text-sm font-medium text-red-800">{error}</p>
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('settings')}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                >
+                  Buka Tetapan &amp; GAS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => loadData(false)}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-200 rounded-lg hover:bg-red-100/50 cursor-pointer whitespace-nowrap"
+                >
+                  Cuba Semula
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!error && isStaticFallbackMode() && activeTab !== 'settings' && (
+            <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+              <p className="text-xs sm:text-sm font-medium text-amber-900">
+                Aplikasi berjalan dalam mod pelayar statik. Untuk perkongsian data ramai guru serentak, sambungkan Google Sheets &amp; Apps Script di menu <strong>Tetapan &amp; GAS</strong>.
+              </p>
               <button
                 type="button"
-                onClick={() => loadData(false)}
-                className="px-3.5 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-200 rounded-lg hover:bg-red-100/50 self-start sm:self-auto cursor-pointer"
+                onClick={() => handleNavigate('settings')}
+                className="px-3.5 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-amber-300 rounded-lg hover:bg-amber-100/50 self-start sm:self-auto cursor-pointer whitespace-nowrap shrink-0"
               >
-                Cuba Semula
+                Sambung Google Sheets
               </button>
             </div>
           )}
@@ -483,6 +508,11 @@ export default function App() {
                 />
               )}
             </>
+          ) : activeTab === 'settings' ? (
+            <SettingsGasView
+              schoolProfile={undefined}
+              onConfigUpdated={() => loadData(false)}
+            />
           ) : null}
         </main>
       </div>
