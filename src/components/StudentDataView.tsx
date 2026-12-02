@@ -23,7 +23,6 @@ import {
   UnitCatalogItem,
 } from '../types/ekoku';
 import {
-  DEFAULT_SCHOOL_PROFILE,
   postEkokuAction,
   saveMembersBatch,
 } from '../services/ekokuApi';
@@ -36,7 +35,7 @@ import {
   normalizeTahunLabel,
   normalizeUnitKey,
 } from '../utils/unitCatalog';
-import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
+import { PrintReportHeader } from './PrintReportHeader';
 
 interface StudentDataViewProps {
   ahli: AhliJawatan[];
@@ -1726,35 +1725,11 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       {/* Master Student Directory Table (Grouped per student showing all 4 units) */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet">
         {/* Printable Letterhead (Hidden on screen, visible on print) */}
-        <div className="hidden print:flex items-center justify-between gap-4 pb-4 mb-4 border-b-2 border-slate-800">
-          <div className="flex items-center gap-2">
-            <SchoolCrestLogo
-              src={schoolProfile?.schoolLogo}
-              alt="Logo Sekolah"
-              className="w-12 h-12"
-            />
-            <Ts25BadgeLogo
-              src={schoolProfile?.ts25Logo}
-              alt="Logo TS25"
-              className="w-12 h-12"
-            />
-          </div>
-          <div className="text-center flex-1">
-            <p className="text-sm font-bold uppercase text-slate-900">
-              {schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName}
-            </p>
-            <p className="text-xs font-semibold text-slate-600 font-mono-tabular">
-              KOD SEKOLAH: {schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode}
-            </p>
-            <p className="text-xs font-bold text-slate-900 mt-1">
-              SENARAI DATA MURID KOKURIKULUM ({filteredProfiles.length} Murid)
-            </p>
-            <p className="text-[11px] text-slate-600">
-              Aliran: {tahunFilter} · Kelas: {kelasFilter} · Unit: {unitFilter}
-            </p>
-          </div>
-          <div className="w-12" />
-        </div>
+        <PrintReportHeader
+          schoolProfile={schoolProfile}
+          title={`SENARAI DATA MURID KOKURIKULUM (${filteredProfiles.length} MURID)`}
+          meta={`Aliran: ${tahunFilter} · Kelas: ${kelasFilter} · Unit: ${unitFilter} · L: ${filteredGenderStats.lelaki} · P: ${filteredGenderStats.perempuan}`}
+        />
 
         <div className="px-6 py-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3 no-print">
           <div className="flex flex-wrap items-center gap-2.5 flex-1">
@@ -1862,21 +1837,35 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           )}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
+        <div className="overflow-x-auto print:overflow-visible">
+          <table className="w-full text-left border-collapse text-sm print:table-fixed print:text-[10px] print:leading-tight print:border print:border-slate-400">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
-                <th className="py-3 px-4 w-12 whitespace-nowrap">Bil.</th>
-                <th className="py-3 px-5 whitespace-nowrap">ID Murid (No. IC)</th>
-                <th className="py-3 px-4">Nama Murid & Aliran</th>
-                <th className="py-3 px-4 whitespace-nowrap">Unit Beruniform</th>
-                <th className="py-3 px-4 whitespace-nowrap">Kelab & Persatuan</th>
-                <th className="py-3 px-4 whitespace-nowrap">Sukan & Permainan</th>
-                <th className="py-3 px-4 whitespace-nowrap">Rumah Sukan</th>
+              <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600 print:bg-slate-100 print:text-slate-900 print:text-[10px]">
+                <th className="py-3 px-4 w-12 whitespace-nowrap print:w-[5%] print:px-1.5 print:py-1.5 print:text-center print:border print:border-slate-300">
+                  Bil.
+                </th>
+                <th className="py-3 px-5 whitespace-nowrap print:w-[14%] print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
+                  ID Murid (No. IC)
+                </th>
+                <th className="py-3 px-4 print:w-[21%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                  Nama Murid &amp; Aliran
+                </th>
+                <th className="py-3 px-4 whitespace-nowrap print:w-[15%] print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
+                  Unit Beruniform
+                </th>
+                <th className="py-3 px-4 whitespace-nowrap print:w-[15%] print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
+                  Kelab &amp; Persatuan
+                </th>
+                <th className="py-3 px-4 whitespace-nowrap print:w-[15%] print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
+                  Sukan &amp; Permainan
+                </th>
+                <th className="py-3 px-4 whitespace-nowrap print:w-[15%] print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
+                  Rumah Sukan
+                </th>
                 <th className="py-3 px-5 text-right whitespace-nowrap no-print">Tindakan</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 print:divide-slate-300">
               {filteredProfiles.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 text-center text-xs text-slate-500">
@@ -1886,80 +1875,82 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
               ) : (
                 filteredProfiles.map((p, idx) => (
                   <tr key={p.studentId} className="hover:bg-slate-50/70">
-                    <td className="py-3.5 px-4 font-mono-tabular text-xs text-slate-500 align-top">
+                    <td className="py-3.5 px-4 font-mono-tabular text-xs text-slate-500 align-top print:px-1.5 print:py-1.5 print:text-[10px] print:text-center print:text-slate-800 print:border print:border-slate-300">
                       {idx + 1}
                     </td>
-                    <td className="py-3.5 px-5 font-mono-tabular text-xs font-medium text-slate-600 whitespace-nowrap align-top">
+                    <td className="py-3.5 px-5 font-mono-tabular text-xs font-medium text-slate-600 whitespace-nowrap align-top print:px-1.5 print:py-1.5 print:text-[9.5px] print:whitespace-normal print:break-all print:text-slate-800 print:border print:border-slate-300">
                       <div>{p.noIc || p.studentId}</div>
                       {p.noIc &&
                         p.studentId &&
                         normalizeStudentIc(p.noIc) !== normalizeStudentIc(p.studentId) && (
-                          <div className="text-[11px] text-slate-400 mt-0.5">{p.studentId}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5 print:text-[9px]">
+                            {p.studentId}
+                          </div>
                         )}
                     </td>
-                    <td className="py-3.5 px-4 align-top">
-                      <div className="font-semibold text-slate-900">{p.name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
+                    <td className="py-3.5 px-4 align-top print:px-1.5 print:py-1.5 print:break-words print:border print:border-slate-300">
+                      <div className="font-semibold text-slate-900 print:text-[10px]">{p.name}</div>
+                      <div className="text-xs text-slate-500 mt-0.5 print:text-[9px] print:text-slate-700">
                         {p.tahun} · {p.kelas} ·{' '}
                         <span
                           className={
                             p.jantina === 'L'
-                              ? 'font-semibold text-blue-700'
-                              : 'font-semibold text-pink-700'
+                              ? 'font-semibold text-blue-700 print:text-slate-800'
+                              : 'font-semibold text-pink-700 print:text-slate-800'
                           }
                         >
                           {p.jantina === 'L' ? 'Lelaki' : 'Perempuan'}
                         </span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-xs align-top">
+                    <td className="py-3.5 px-4 text-xs align-top print:px-1.5 print:py-1.5 print:text-[9.5px] print:break-words print:border print:border-slate-300">
                       {p.beruniform ? (
                         <div>
                           <div className="font-medium text-slate-900">
                             {p.beruniform.unit}
                           </div>
-                          <div className="text-slate-500 font-mono-tabular">
+                          <div className="text-slate-500 font-mono-tabular print:text-[9px] print:text-slate-700">
                             {p.beruniform.jawatan} ({p.beruniform.skor}m)
                           </div>
                         </div>
                       ) : (
-                        <span className="text-slate-400">Belum diisi</span>
+                        <span className="text-slate-400 print:text-slate-500">Belum diisi</span>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-xs align-top">
+                    <td className="py-3.5 px-4 text-xs align-top print:px-1.5 print:py-1.5 print:text-[9.5px] print:break-words print:border print:border-slate-300">
                       {p.kelab ? (
                         <div>
                           <div className="font-medium text-slate-900">{p.kelab.unit}</div>
-                          <div className="text-slate-500 font-mono-tabular">
+                          <div className="text-slate-500 font-mono-tabular print:text-[9px] print:text-slate-700">
                             {p.kelab.jawatan} ({p.kelab.skor}m)
                           </div>
                         </div>
                       ) : (
-                        <span className="text-slate-400">Belum diisi</span>
+                        <span className="text-slate-400 print:text-slate-500">Belum diisi</span>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-xs align-top">
+                    <td className="py-3.5 px-4 text-xs align-top print:px-1.5 print:py-1.5 print:text-[9.5px] print:break-words print:border print:border-slate-300">
                       {p.sukan ? (
                         <div>
                           <div className="font-medium text-slate-900">{p.sukan.unit}</div>
-                          <div className="text-slate-500 font-mono-tabular">
+                          <div className="text-slate-500 font-mono-tabular print:text-[9px] print:text-slate-700">
                             {p.sukan.jawatan} ({p.sukan.skor}m)
                           </div>
                         </div>
                       ) : (
-                        <span className="text-slate-400">Belum diisi</span>
+                        <span className="text-slate-400 print:text-slate-500">Belum diisi</span>
                       )}
                     </td>
-                    <td className="py-3.5 px-4 text-xs align-top">
+                    <td className="py-3.5 px-4 text-xs align-top print:px-1.5 print:py-1.5 print:text-[9.5px] print:break-words print:border print:border-slate-300">
                       {p.rumah ? (
                         <div>
                           <div className="font-medium text-slate-900">{p.rumah.unit}</div>
-                          <div className="text-slate-500 font-mono-tabular">
+                          <div className="text-slate-500 font-mono-tabular print:text-[9px] print:text-slate-700">
                             {p.rumah.jawatan} ({p.rumah.skor}m)
                           </div>
                         </div>
                       ) : (
-                        <span className="text-slate-400">Belum diisi</span>
+                        <span className="text-slate-400 print:text-slate-500">Belum diisi</span>
                       )}
                     </td>
                     <td className="py-3.5 px-5 text-right whitespace-nowrap align-top no-print">
@@ -1989,6 +1980,24 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Printable Footer Signature Block for GPK / SU Kokurikulum */}
+        <div className="hidden print:grid grid-cols-2 gap-12 pt-8 mt-4 text-xs text-slate-800 break-inside-avoid">
+          <div>
+            <p className="font-medium">Disediakan oleh,</p>
+            <div className="h-12 border-b border-slate-500 w-64 mt-2" />
+            <p className="font-semibold mt-1.5">Setiausaha Kokurikulum / Penyelaras Data</p>
+            <p className="text-[11px] text-slate-600 font-mono-tabular">
+              Tarikh Cetakan: {new Date().toISOString().slice(0, 10)}
+            </p>
+          </div>
+          <div>
+            <p className="font-medium">Disemak &amp; Disahkan oleh,</p>
+            <div className="h-12 border-b border-slate-500 w-64 mt-2" />
+            <p className="font-semibold mt-1.5">Guru Penolong Kanan Kokurikulum / Pemantau</p>
+            <p className="text-[11px] text-slate-600">Tarikh: ..........................................</p>
+          </div>
         </div>
       </section>
 

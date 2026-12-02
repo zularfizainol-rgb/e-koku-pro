@@ -35,6 +35,7 @@ import {
   normalizeUnitKey,
 } from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
+import { PrintReportHeader } from './PrintReportHeader';
 
 interface ParentCheckViewProps {
   ahli: AhliJawatan[];
@@ -408,32 +409,16 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
 
               <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5 print-only-sheet">
                 {/* Printable Letterhead (visible on print) */}
-                <div className="hidden print:flex items-center justify-between gap-4 pb-4 border-b-2 border-slate-800">
-                  <div className="flex items-center gap-2">
-                    <SchoolCrestLogo
-                      src={schoolProfile?.schoolLogo}
-                      alt="Logo Sekolah"
-                      className="w-12 h-12"
-                    />
-                    <Ts25BadgeLogo
-                      src={schoolProfile?.ts25Logo}
-                      alt="Logo TS25"
-                      className="w-12 h-12"
-                    />
-                  </div>
-                  <div className="text-center flex-1">
-                    <p className="text-sm font-bold uppercase text-slate-900">
-                      {resolvedSchoolName}
-                    </p>
-                    <p className="text-xs font-semibold text-slate-600 font-mono-tabular">
-                      KOD SEKOLAH: {resolvedSchoolCode}
-                    </p>
-                    <p className="text-xs font-bold text-slate-900 mt-1">
-                      SLIP PENEMPATAN UNIT KOKURIKULUM MURID
-                    </p>
-                  </div>
-                  <div className="w-12" />
-                </div>
+                <PrintReportHeader
+                  schoolProfile={{
+                    schoolName: resolvedSchoolName,
+                    schoolCode: resolvedSchoolCode,
+                    schoolLogo: schoolProfile?.schoolLogo || '',
+                    ts25Logo: schoolProfile?.ts25Logo || '',
+                  }}
+                  title="SLIP PENEMPATAN UNIT KOKURIKULUM MURID"
+                  className="mb-0"
+                />
 
                 {/* Student Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-200">

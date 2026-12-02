@@ -24,7 +24,7 @@ import {
   SchoolProfile,
   UnitCatalogItem,
 } from '../types/ekoku';
-import { DEFAULT_SCHOOL_PROFILE, postEkokuAction } from '../services/ekokuApi';
+import { postEkokuAction } from '../services/ekokuApi';
 import {
   findUnitKategori,
   normalizeKelasDisplay,
@@ -33,7 +33,7 @@ import {
   normalizeTahunLabel,
   normalizeUnitKey,
 } from '../utils/unitCatalog';
-import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
+import { PrintReportHeader } from './PrintReportHeader';
 
 interface AttendancePajskViewProps {
   ahli: AhliJawatan[];
@@ -768,41 +768,61 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
           {/* Exception Logging Roster by Stream */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet">
-            {/* Printable Header (Hidden on screen, visible on print) */}
-            <div className="hidden print:flex items-center justify-between gap-4 pb-4 mb-4 border-b-2 border-slate-800">
-              <div className="flex items-center gap-2">
-                <SchoolCrestLogo
-                  src={schoolProfile?.schoolLogo}
-                  alt="Logo Sekolah"
-                  className="w-12 h-12"
-                />
-                <Ts25BadgeLogo
-                  src={schoolProfile?.ts25Logo}
-                  alt="Logo TS25"
-                  className="w-12 h-12"
-                />
+            {/* Printable Header & GPK/Pemantau Summary (Hidden on screen, visible on print) */}
+            <PrintReportHeader
+              schoolProfile={schoolProfile}
+              title="REKOD KEHADIRAN PERJUMPAAN KOKURIKULUM"
+              subtitle={
+                selectedUnit === 'Semua'
+                  ? selectedMainUnit === 'Semua'
+                    ? 'Semua Unit Kokurikulum'
+                    : selectedMainUnit
+                  : `${selectedUnit} (${selectedMainUnit !== 'Semua' ? selectedMainUnit : findUnitKategori(selectedUnit, units)})`
+              }
+              meta={`${selectedWeek} · Tarikh: ${meetingDate} · Aliran: ${aliranFilter} · Kelas: ${kelasFilter}`}
+            />
+
+            <div className="hidden print:block mb-4 space-y-2.5">
+              <div className="grid grid-cols-4 gap-2 text-[11px]">
+                {streamStats.map((st) => {
+                  const pct = st.total > 0 ? Math.round((st.hadir / st.total) * 100) : 0;
+                  return (
+                    <div
+                      key={st.stream}
+                      className="border border-slate-300 rounded px-2.5 py-1.5 bg-slate-50"
+                    >
+                      <div className="text-[10px] font-semibold text-slate-600 uppercase">
+                        {st.stream}
+                      </div>
+                      <div className="font-mono-tabular font-bold text-slate-900 mt-0.5">
+                        {selectedUnit === 'Semua'
+                          ? `${st.total} Ahli`
+                          : `${st.hadir} / ${st.total} (${pct}%)`}
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="border border-slate-400 rounded px-2.5 py-1.5 bg-slate-100">
+                  <div className="text-[10px] font-semibold text-slate-700 uppercase">
+                    Jumlah Keseluruhan
+                  </div>
+                  <div className="font-mono-tabular font-bold text-slate-900 mt-0.5">
+                    {selectedUnit === 'Semua'
+                      ? `${visibleMembers.length} Rekod`
+                      : `${totalHadir} / ${totalAhli} (${
+                          totalAhli > 0 ? Math.round((totalHadir / totalAhli) * 100) : 0
+                        }%)`}
+                  </div>
+                </div>
               </div>
-              <div className="text-center flex-1">
-                <p className="text-sm font-bold uppercase text-slate-900">
-                  {schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName}
-                </p>
-                <p className="text-xs font-semibold text-slate-600 font-mono-tabular">
-                  KOD SEKOLAH: {schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode}
-                </p>
-                <p className="text-xs font-bold text-slate-900 mt-1">
-                  REKOD KEHADIRAN KOKURIKULUM —{' '}
-                  {selectedUnit === 'Semua'
-                    ? selectedMainUnit === 'Semua'
-                      ? 'Semua Unit'
-                      : selectedMainUnit
-                    : selectedUnit}
-                </p>
-                <p className="text-[11px] text-slate-600 font-mono-tabular">
-                  {selectedWeek} · Tarikh: {meetingDate} · Aliran: {aliranFilter} · Kelas:{' '}
-                  {kelasFilter} · Hadir: {totalHadir} / {totalAhli}
-                </p>
-              </div>
-              <div className="w-12" />
+              {hasActiveFilter && (
+                <div className="text-[10.5px] text-slate-700 font-mono-tabular border border-slate-200 rounded px-2.5 py-1 bg-white">
+                  Paparan Tapisan Semasa: <strong>{visibleMembers.length}</strong> rekod
+                  {selectedUnit !== 'Semua'
+                    ? ` · Hadir: ${filteredHadirCount} · Tidak Hadir: ${filteredAbsentCount}`
+                    : ` (${uniqueVisibleStudentsCount} murid unik)`}
+                </div>
+              )}
             </div>
 
             <div className="px-6 py-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3 no-print">
@@ -960,72 +980,207 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100">
-                {visibleMembers.map((m, idx) => {
-                  const memberKeyId = m.noIc || m.studentId;
-                  const isAbsent =
-                    selectedUnit !== 'Semua' &&
-                    absentKeySet.has(normalizeStudentIc(memberKeyId).toLowerCase());
-                  return (
-                    <button
-                      key={`${m.studentId}-${m.unit}`}
-                      type="button"
-                      onClick={() => toggleAbsent(memberKeyId)}
-                      className={`w-full text-left px-6 py-3.5 flex items-center justify-between gap-4 transition-colors ${
-                        selectedUnit === 'Semua'
-                          ? 'cursor-default hover:bg-slate-50/70'
-                          : isAbsent
-                            ? 'bg-red-50/60 hover:bg-red-50 cursor-pointer'
-                            : 'hover:bg-slate-50 cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <span className="font-mono-tabular text-xs font-semibold text-slate-400 w-7 pt-0.5 shrink-0">
-                          {idx + 1}.
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-mono-tabular mb-0.5">
-                            <span>{m.noIc || m.studentId}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-sans font-medium text-slate-700">
-                              {m.tahun}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-sans">{m.kelas}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-sans font-semibold text-[#0F3D5E]">
-                              {m.unit}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-sans">{m.jawatan}</span>
+              <>
+                {/* Interactive Screen List */}
+                <div className="divide-y divide-slate-100 print:hidden">
+                  {visibleMembers.map((m, idx) => {
+                    const memberKeyId = m.noIc || m.studentId;
+                    const isAbsent =
+                      selectedUnit !== 'Semua' &&
+                      absentKeySet.has(normalizeStudentIc(memberKeyId).toLowerCase());
+                    return (
+                      <button
+                        key={`${m.studentId}-${m.unit}`}
+                        type="button"
+                        onClick={() => toggleAbsent(memberKeyId)}
+                        className={`w-full text-left px-6 py-3.5 flex items-center justify-between gap-4 transition-colors ${
+                          selectedUnit === 'Semua'
+                            ? 'cursor-default hover:bg-slate-50/70'
+                            : isAbsent
+                              ? 'bg-red-50/60 hover:bg-red-50 cursor-pointer'
+                              : 'hover:bg-slate-50 cursor-pointer'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <span className="font-mono-tabular text-xs font-semibold text-slate-400 w-7 pt-0.5 shrink-0">
+                            {idx + 1}.
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-mono-tabular mb-0.5">
+                              <span>{m.noIc || m.studentId}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-sans font-medium text-slate-700">
+                                {m.tahun}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-sans">{m.kelas}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-sans font-semibold text-[#0F3D5E]">
+                                {m.unit}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-sans">{m.jawatan}</span>
+                            </div>
+                            <p className="text-sm font-medium text-slate-900 truncate">
+                              {m.name}
+                            </p>
                           </div>
-                          <p className="text-sm font-medium text-slate-900 truncate">
-                            {m.name}
-                          </p>
                         </div>
-                      </div>
 
-                      <div className="shrink-0">
-                        {selectedUnit === 'Semua' ? (
-                          <span className="text-xs font-medium text-slate-500">
-                            Pilih Sub Unit
-                          </span>
-                        ) : isAbsent ? (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
-                            <UserMinus className="w-4 h-4 text-red-600" />
-                            <span>Tidak Hadir</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                            <UserCheck className="w-4 h-4 text-emerald-600" />
-                            <span>Hadir</span>
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                        <div className="shrink-0">
+                          {selectedUnit === 'Semua' ? (
+                            <span className="text-xs font-medium text-slate-500">
+                              Pilih Sub Unit
+                            </span>
+                          ) : isAbsent ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
+                              <UserMinus className="w-4 h-4 text-red-600" />
+                              <span>Tidak Hadir</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                              <UserCheck className="w-4 h-4 text-emerald-600" />
+                              <span>Hadir</span>
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Structured Printable Attendance Register for GPK & Pemantau */}
+                <div className="hidden print:block space-y-4">
+                  <table className="w-full text-left border-collapse table-fixed text-[10.5px] leading-tight border border-slate-400">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-900 font-semibold border-b border-slate-400">
+                        <th className="w-[5%] px-1.5 py-1.5 text-center border border-slate-300">
+                          Bil.
+                        </th>
+                        <th className="w-[15%] px-1.5 py-1.5 border border-slate-300">
+                          ID Murid (No. IC)
+                        </th>
+                        <th className="w-[26%] px-1.5 py-1.5 border border-slate-300">
+                          Nama Penuh Murid
+                        </th>
+                        <th className="w-[14%] px-1.5 py-1.5 border border-slate-300">
+                          Aliran &amp; Kelas
+                        </th>
+                        <th className="w-[17%] px-1.5 py-1.5 border border-slate-300">
+                          {selectedUnit === 'Semua' ? 'Unit & Jawatan' : 'Jawatan Unit'}
+                        </th>
+                        <th className="w-[13%] px-1.5 py-1.5 text-center border border-slate-300">
+                          Status Kehadiran
+                        </th>
+                        <th className="w-[10%] px-1.5 py-1.5 border border-slate-300">
+                          Catatan
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visibleMembers.map((m, idx) => {
+                        const memberKeyId = m.noIc || m.studentId;
+                        const isAbsent =
+                          selectedUnit !== 'Semua' &&
+                          absentKeySet.has(normalizeStudentIc(memberKeyId).toLowerCase());
+                        return (
+                          <tr
+                            key={`print-${m.studentId}-${m.unit}`}
+                            className={isAbsent ? 'bg-red-50/70' : 'bg-white'}
+                          >
+                            <td className="px-1.5 py-1.5 text-center font-mono-tabular border border-slate-300 align-top">
+                              {idx + 1}
+                            </td>
+                            <td className="px-1.5 py-1.5 font-mono-tabular text-[9.5px] break-all border border-slate-300 align-top">
+                              {m.noIc || m.studentId}
+                            </td>
+                            <td className="px-1.5 py-1.5 font-medium text-slate-900 break-words border border-slate-300 align-top">
+                              {m.name}
+                            </td>
+                            <td className="px-1.5 py-1.5 text-slate-700 break-words border border-slate-300 align-top">
+                              {m.tahun} · {m.kelas}
+                            </td>
+                            <td className="px-1.5 py-1.5 text-slate-700 break-words border border-slate-300 align-top">
+                              {selectedUnit === 'Semua' ? (
+                                <>
+                                  <span className="font-semibold text-slate-900">{m.unit}</span>
+                                  <span className="block text-[9.5px] text-slate-600">
+                                    {m.jawatan}
+                                  </span>
+                                </>
+                              ) : (
+                                m.jawatan
+                              )}
+                            </td>
+                            <td className="px-1.5 py-1.5 text-center font-semibold border border-slate-300 align-top">
+                              {selectedUnit === 'Semua' ? (
+                                <span className="text-[9.5px] text-slate-600 font-normal">
+                                  ☐ Hadir &nbsp; ☐ TH
+                                </span>
+                              ) : isAbsent ? (
+                                <span className="text-red-700">TIDAK HADIR</span>
+                              ) : (
+                                <span className="text-emerald-800">HADIR</span>
+                              )}
+                            </td>
+                            <td className="px-1.5 py-1.5 border border-slate-300 align-top" />
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+
+                  {selectedUnit !== 'Semua' && (
+                    <div className="border border-slate-300 rounded px-3 py-2 bg-slate-50 text-[10.5px] break-inside-avoid">
+                      {(() => {
+                        const absentList = visibleMembers.filter((m) =>
+                          absentKeySet.has(normalizeStudentIc(m.noIc || m.studentId).toLowerCase())
+                        );
+                        if (absentList.length === 0) {
+                          return (
+                            <p className="font-medium text-emerald-800">
+                              Catatan Kehadiran: Semua murid hadir (100% kehadiran) bagi senarai ini.
+                            </p>
+                          );
+                        }
+                        return (
+                          <div>
+                            <p className="font-bold text-red-800 mb-1">
+                              Senarai Murid Tidak Hadir ({absentList.length} Orang):
+                            </p>
+                            <p className="text-slate-800 leading-relaxed">
+                              {absentList
+                                .map((m, i) => `${i + 1}. ${m.name} (${m.kelas})`)
+                                .join(' · ')}
+                            </p>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-12 pt-8 text-xs text-slate-800 break-inside-avoid">
+                    <div>
+                      <p className="font-medium">Disediakan oleh,</p>
+                      <div className="h-12 border-b border-slate-500 w-64 mt-2" />
+                      <p className="font-semibold mt-1.5">Guru Penasihat / Guru Bertugas</p>
+                      <p className="text-[11px] text-slate-600 font-mono-tabular">
+                        Tarikh: {meetingDate}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="font-medium">Disemak &amp; Disahkan oleh,</p>
+                      <div className="h-12 border-b border-slate-500 w-64 mt-2" />
+                      <p className="font-semibold mt-1.5">
+                        Guru Penolong Kanan Kokurikulum / Pemantau
+                      </p>
+                      <p className="text-[11px] text-slate-600">
+                        Tarikh: ..........................................
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </>
             )}
 
             {selectedUnit !== 'Semua' && visibleMembers.length > 0 && (
@@ -1258,52 +1413,44 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
               )}
             </div>
 
-            <div className="hidden print:flex items-center justify-between gap-4 pb-4 mb-4 border-b-2 border-slate-800">
-              <div className="flex items-center gap-2">
-                <SchoolCrestLogo
-                  src={schoolProfile?.schoolLogo}
-                  alt="Logo Sekolah"
-                  className="w-12 h-12"
-                />
-                <Ts25BadgeLogo
-                  src={schoolProfile?.ts25Logo}
-                  alt="Logo TS25"
-                  className="w-12 h-12"
-                />
-              </div>
-              <div className="text-center flex-1">
-                <p className="text-sm font-bold uppercase text-slate-900">
-                  {schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName}
-                </p>
-                <p className="text-xs font-semibold text-slate-600 font-mono-tabular">
-                  KOD SEKOLAH: {schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode}
-                </p>
-                <p className="text-xs font-bold text-slate-900 mt-1">
-                  SENARAI AHLI & JAWATAN UNIT KOKURIKULUM (RUJUKAN SIJIL)
-                </p>
-                <p className="text-[11px] text-slate-600">
-                  Unit Utama: {selectedMainUnit} · Sub Unit: {selectedUnit} · Aliran: {aliranFilter} · Kelas: {kelasFilter} · Jumlah: {visibleMembers.length} Rekod
-                </p>
-              </div>
-              <div className="w-12" />
-            </div>
+            <PrintReportHeader
+              schoolProfile={schoolProfile}
+              title="SENARAI AHLI & JAWATAN UNIT KOKURIKULUM (RUJUKAN SIJIL)"
+              meta={`Unit Utama: ${selectedMainUnit} · Sub Unit: ${selectedUnit} · Aliran: ${aliranFilter} · Kelas: ${kelasFilter} · Jumlah: ${visibleMembers.length} Rekod`}
+            />
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
+            <div className="overflow-x-auto print:overflow-visible">
+              <table className="w-full text-left border-collapse text-sm print:table-fixed print:text-[10px] print:leading-tight print:border print:border-slate-400">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-4 w-12">Bil.</th>
-                    <th className="py-3 px-4">ID Murid (No. IC)</th>
-                    <th className="py-3 px-4">Nama Penuh Murid</th>
-                    <th className="py-3 px-4">Aliran & Kelas</th>
-                    <th className="py-3 px-4">Unit Kokurikulum</th>
-                    <th className="py-3 px-4">Jawatan Unit</th>
-                    <th className="py-3 px-4 text-right">Skor</th>
-                    <th className="py-3 px-4 text-right">Kehadiran</th>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 print:bg-slate-100 print:text-slate-900 print:text-[10px]">
+                    <th className="py-3 px-4 w-12 print:w-[5%] print:px-1.5 print:py-1.5 print:text-center print:border print:border-slate-300">
+                      Bil.
+                    </th>
+                    <th className="py-3 px-4 print:w-[14%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                      ID Murid (No. IC)
+                    </th>
+                    <th className="py-3 px-4 print:w-[24%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                      Nama Penuh Murid
+                    </th>
+                    <th className="py-3 px-4 print:w-[14%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                      Aliran &amp; Kelas
+                    </th>
+                    <th className="py-3 px-4 print:w-[17%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                      Unit Kokurikulum
+                    </th>
+                    <th className="py-3 px-4 print:w-[12%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                      Jawatan Unit
+                    </th>
+                    <th className="py-3 px-4 text-right print:w-[6%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                      Skor
+                    </th>
+                    <th className="py-3 px-4 text-right print:w-[8%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                      Kehadiran
+                    </th>
                     <th className="py-3 px-4 text-right no-print">Tindakan</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 print:divide-slate-300">
                   {visibleMembers.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="py-10 text-center text-slate-500">
@@ -1315,28 +1462,28 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                       const stats = getStudentAttendanceStats(m);
                       return (
                         <tr key={`${m.studentId}-${m.unit}`} className="hover:bg-slate-50/60">
-                          <td className="py-3 px-4 font-mono-tabular text-xs text-slate-500">
+                          <td className="py-3 px-4 font-mono-tabular text-xs text-slate-500 print:px-1.5 print:py-1.5 print:text-center print:text-slate-800 print:border print:border-slate-300">
                             {idx + 1}
                           </td>
-                          <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">
+                          <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600 print:px-1.5 print:py-1.5 print:text-[9.5px] print:break-all print:text-slate-800 print:border print:border-slate-300">
                             {m.noIc || m.studentId}
                           </td>
-                          <td className="py-3 px-4 font-medium text-slate-900">
+                          <td className="py-3 px-4 font-medium text-slate-900 print:px-1.5 print:py-1.5 print:break-words print:border print:border-slate-300">
                             {m.name}
                           </td>
-                          <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                          <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:break-words print:text-slate-800 print:border print:border-slate-300">
                             {m.tahun} · {m.kelas}
                           </td>
-                          <td className="py-3 px-4 text-xs font-medium text-[#0F3D5E] whitespace-nowrap">
+                          <td className="py-3 px-4 text-xs font-medium text-[#0F3D5E] whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:break-words print:text-slate-900 print:border print:border-slate-300">
                             {m.unit}
                           </td>
-                          <td className="py-3 px-4 text-xs font-semibold text-slate-800 whitespace-nowrap">
+                          <td className="py-3 px-4 text-xs font-semibold text-slate-800 whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:break-words print:border print:border-slate-300">
                             {m.jawatan}
                           </td>
-                          <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
+                          <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
                             {m.skorJawatan} / 10
                           </td>
-                          <td className="py-3 px-4 text-right font-mono-tabular text-xs text-slate-700 whitespace-nowrap">
+                          <td className="py-3 px-4 text-right font-mono-tabular text-xs text-slate-700 whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
                             {stats.attended} / {stats.totalSessions}
                           </td>
                           <td className="py-3 px-4 text-right no-print">
@@ -1367,6 +1514,25 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                   )}
                 </tbody>
               </table>
+            </div>
+
+            <div className="hidden print:grid grid-cols-2 gap-12 pt-8 mt-4 text-xs text-slate-800 break-inside-avoid">
+              <div>
+                <p className="font-medium">Disediakan oleh,</p>
+                <div className="h-12 border-b border-slate-500 w-64 mt-2" />
+                <p className="font-semibold mt-1.5">Setiausaha Kokurikulum / Guru Penasihat</p>
+                <p className="text-[11px] text-slate-600 font-mono-tabular">
+                  Tarikh Cetakan: {new Date().toISOString().slice(0, 10)}
+                </p>
+              </div>
+              <div>
+                <p className="font-medium">Disemak &amp; Disahkan oleh,</p>
+                <div className="h-12 border-b border-slate-500 w-64 mt-2" />
+                <p className="font-semibold mt-1.5">Guru Penolong Kanan Kokurikulum / Pemantau</p>
+                <p className="text-[11px] text-slate-600">
+                  Tarikh: ..........................................
+                </p>
+              </div>
             </div>
           </div>
         </div>

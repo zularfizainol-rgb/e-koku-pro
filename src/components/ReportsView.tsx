@@ -35,7 +35,7 @@ import {
   normalizeUnitKey,
 } from '../utils/unitCatalog';
 import { ImageWithFallback } from './ImageWithFallback';
-import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
+import { PrintReportHeader } from './PrintReportHeader';
 
 interface ReportsViewProps {
   reports: LaporanOPR[];
@@ -597,44 +597,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
             {/* Printable OPR Sheet */}
             <div className="p-6 sm:p-8 space-y-6">
-              {/* Official School & TS25 Letterhead */}
-              {(schoolProfile?.schoolName ||
-                schoolProfile?.schoolLogo ||
-                schoolProfile?.ts25Logo) && (
-                <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">
-                  <div className="w-16 h-16 flex items-center justify-center shrink-0">
-                    {schoolProfile?.schoolLogo ? (
-                      <SchoolCrestLogo
-                        src={schoolProfile.schoolLogo}
-                        alt="Logo Sekolah"
-                        className="w-16 h-16"
-                      />
-                    ) : null}
-                  </div>
-                  <div className="text-center flex-1">
-                    <p className="text-sm sm:text-base font-bold text-slate-900 uppercase tracking-wide">
-                      {schoolProfile?.schoolName || 'NAMA SEKOLAH'}
-                    </p>
-                    {schoolProfile?.schoolCode && (
-                      <p className="text-xs font-semibold text-slate-600 font-mono-tabular mt-0.5">
-                        KOD SEKOLAH: {schoolProfile.schoolCode}
-                      </p>
-                    )}
-                    <p className="text-[11px] font-medium text-slate-500 mt-0.5">
-                      UNIT KOKURIKULUM · ONE PAGE REPORT (OPR)
-                    </p>
-                  </div>
-                  <div className="w-16 h-16 flex items-center justify-center shrink-0">
-                    {schoolProfile?.ts25Logo ? (
-                      <Ts25BadgeLogo
-                        src={schoolProfile.ts25Logo}
-                        alt="Logo TS25"
-                        className="w-16 h-16"
-                      />
-                    ) : null}
-                  </div>
-                </div>
-              )}
+              {/* Official School & TS25 Letterhead (Left & Right Logos) */}
+              <PrintReportHeader
+                schoolProfile={schoolProfile}
+                title="UNIT KOKURIKULUM · ONE PAGE REPORT (OPR)"
+                visibleOnScreen
+                className="mb-0 pb-4 border-b border-slate-200 print:border-b-2 print:border-slate-800"
+              />
 
               {(() => {
                 const selectedIsWeekly =

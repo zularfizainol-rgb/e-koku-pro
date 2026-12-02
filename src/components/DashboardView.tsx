@@ -26,6 +26,7 @@ import {
   normalizeUnitKey,
 } from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
+import { PrintReportHeader } from './PrintReportHeader';
 
 interface DashboardViewProps {
   data: EkokuDataset;
@@ -602,36 +603,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       {/* SECTION B: Analisis Kehadiran dalam Bentuk Jadual (Pilih Unit Besar, Aliran & Lelaki/Perempuan) */}
       <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 print-only-sheet">
         {/* Printable School Letterhead for Analisis Kehadiran */}
-        <div className="hidden print:flex items-center justify-between gap-4 pb-4 mb-2 border-b-2 border-slate-800">
-          <div className="flex items-center gap-2">
-            <SchoolCrestLogo
-              src={data.schoolProfile?.schoolLogo}
-              alt="Logo Sekolah"
-              className="w-12 h-12"
-            />
-            <Ts25BadgeLogo
-              src={data.schoolProfile?.ts25Logo}
-              alt="Logo TS25"
-              className="w-12 h-12"
-            />
-          </div>
-          <div className="text-center flex-1">
-            <p className="text-sm font-bold uppercase text-slate-900">
-              {data.schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName}
-            </p>
-            <p className="text-xs font-semibold text-slate-600 font-mono-tabular">
-              KOD SEKOLAH:{' '}
-              {data.schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode}
-            </p>
-            <p className="text-xs font-bold text-slate-900 mt-1">
-              ANALISIS KEHADIRAN KOKURIKULUM ({attUnitBesar})
-            </p>
-            <p className="text-[11px] text-slate-600 font-mono-tabular">
-              Minggu: {attWeek}
-            </p>
-          </div>
-          <div className="w-12" />
-        </div>
+        <PrintReportHeader
+          schoolProfile={data.schoolProfile}
+          title={`ANALISIS KEHADIRAN KOKURIKULUM (${attUnitBesar})`}
+          meta={`Minggu: ${attWeek}`}
+          className="mb-2"
+        />
 
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div>
