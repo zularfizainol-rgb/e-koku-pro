@@ -79,18 +79,37 @@ async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
     }
   }
 
-  const directRes = await fetch(gasUrl, {
-    method: 'GET',
-    redirect: 'follow',
-  });
+  let directRes: Response;
+  try {
+    directRes = await fetch(gasUrl, {
+      method: 'GET',
+      redirect: 'follow',
+    });
+  } catch {
+    throw new Error(
+      'Gagal menyambung ke Google Apps Script (CORS / Sekatan Akses). Pastikan: (1) URL berakhir dengan /exec, (2) "Who has access" ditetapkan kepada "Anyone" (bukan "Anyone with Google account"), (3) fungsi setupDatabase telah dijalankan & dibenarkan akses, dan (4) jika guna akaun DELIMa yang disekat pentadbir, cuba akaun @gmail.com.'
+    );
+  }
+
   if (!directRes.ok) {
-    throw new Error(`Ralat sambungan GAS (${directRes.status})`);
+    throw new Error(`Pelayan GAS membalas kod ${directRes.status}. Sila semak semula URL Web App (/exec).`);
   }
-  const directJson = await directRes.json();
-  if (directJson.status === 'error') {
-    throw new Error(directJson.message || 'Ralat daripada Google Apps Script');
+
+  const rawText = await directRes.text();
+  try {
+    const directJson = JSON.parse(rawText);
+    if (directJson.status === 'error') {
+      throw new Error(directJson.message || 'Ralat daripada Google Apps Script');
+    }
+    return directJson as EkokuDataset;
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Ralat daripada Google Apps Script')) {
+      throw err;
+    }
+    throw new Error(
+      'GAS tidak memulangkan data JSON. Pastikan anda telah menampal kod Code.gs lengkap, memilih "Who has access: Anyone", dan menggunakan URL /exec.'
+    );
   }
-  return directJson as EkokuDataset;
 }
 
 async function fetchGasPost<T = Record<string, unknown>>(
@@ -119,20 +138,37 @@ async function fetchGasPost<T = Record<string, unknown>>(
     }
   }
 
-  const directRes = await fetch(gasUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
-    redirect: 'follow',
-  });
+  let directRes: Response;
+  try {
+    directRes = await fetch(gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+    });
+  } catch {
+    throw new Error(
+      'Gagal menghantar data ke Google Apps Script (CORS / Sekatan Akses). Pastikan "Who has access" ialah "Anyone" dan URL berakhir dengan /exec.'
+    );
+  }
+
   if (!directRes.ok) {
     throw new Error(`Ralat penghantaran GAS (${directRes.status})`);
   }
-  const directJson = await directRes.json();
-  if (directJson.status === 'error') {
-    throw new Error(directJson.message || 'Tindakan GAS gagal');
+
+  const rawText = await directRes.text();
+  try {
+    const directJson = JSON.parse(rawText);
+    if (directJson.status === 'error') {
+      throw new Error(directJson.message || 'Tindakan GAS gagal');
+    }
+    return directJson;
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Tindakan GAS')) {
+      throw err;
+    }
+    throw new Error('Respons daripada GAS bukan JSON yang sah. Sila deploy semula Web App.');
   }
-  return directJson;
 }
 
 export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolProfile> {

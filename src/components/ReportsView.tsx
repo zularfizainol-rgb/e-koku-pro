@@ -30,6 +30,7 @@ import {
 import { postEkokuAction } from '../services/ekokuApi';
 import { compressImageToBase64 } from '../utils/imageCompress';
 import { ImageWithFallback } from './ImageWithFallback';
+import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface ReportsViewProps {
   reports: LaporanOPR[];
@@ -573,10 +574,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200">
                   <div className="w-16 h-16 flex items-center justify-center shrink-0">
                     {schoolProfile?.schoolLogo ? (
-                      <img
+                      <SchoolCrestLogo
                         src={schoolProfile.schoolLogo}
                         alt="Logo Sekolah"
-                        className="max-w-full max-h-full object-contain"
+                        className="w-16 h-16"
                       />
                     ) : null}
                   </div>
@@ -595,10 +596,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   </div>
                   <div className="w-16 h-16 flex items-center justify-center shrink-0">
                     {schoolProfile?.ts25Logo ? (
-                      <img
+                      <Ts25BadgeLogo
                         src={schoolProfile.ts25Logo}
                         alt="Logo TS25"
-                        className="max-w-full max-h-full object-contain"
+                        className="w-16 h-16"
                       />
                     ) : null}
                   </div>

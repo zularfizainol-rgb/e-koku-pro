@@ -125,7 +125,7 @@ function saveBase64ToDrive_(dataUrl, fileName) {
   if (ext === 'pdf') {
     return file.getUrl();
   }
-  return 'https://drive.google.com/uc?export=view&id=' + file.getId();
+  return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1200';
 }
 
 function readSheetRows_(ss, sheetName) {
@@ -503,8 +503,10 @@ function doPost(e) {
 
     if (action === 'SAVE_SCHOOL_PROFILE') {
       var pSheet = ss.getSheetByName('Profil_Sekolah');
-      var sLogo = saveBase64ToDrive_(data.schoolLogo, 'logo_sekolah');
-      var tLogo = saveBase64ToDrive_(data.ts25Logo, 'logo_ts25');
+      var rawSLogo = String(data.schoolLogo || '');
+      var rawTLogo = String(data.ts25Logo || '');
+      var sLogo = rawSLogo && rawSLogo.length <= 45000 ? rawSLogo : saveBase64ToDrive_(rawSLogo, 'logo_sekolah');
+      var tLogo = rawTLogo && rawTLogo.length <= 45000 ? rawTLogo : saveBase64ToDrive_(rawTLogo, 'logo_ts25');
       var pObj = {
         schoolName: String(data.schoolName || ''),
         schoolCode: String(data.schoolCode || ''),

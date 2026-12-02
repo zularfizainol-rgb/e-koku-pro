@@ -13,6 +13,7 @@ import {
   Users,
   Save,
   FileCode2,
+  ExternalLink,
 } from 'lucide-react';
 import {
   BackendMode,
@@ -27,6 +28,7 @@ import {
 import { SchoolProfile } from '../types/ekoku';
 import { compressImageToBase64 } from '../utils/imageCompress';
 import { GAS_SCRIPT_TEMPLATE } from '../utils/gasTemplate';
+import { getImageCandidates } from '../utils/driveImageUrl';
 
 interface SettingsGasViewProps {
   schoolProfile?: SchoolProfile;
@@ -117,7 +119,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     if (!file) return;
     setSchoolFeedback(null);
     try {
-      const compressed = await compressImageToBase64(file, 480, 0.85);
+      const compressed = await compressImageToBase64(file, 260, 0.82);
       if (target === 'school') setSchoolLogo(compressed);
       else setTs25Logo(compressed);
     } catch (err) {
@@ -307,8 +309,9 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
               <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
                 {schoolLogo ? (
                   <img
-                    src={schoolLogo}
+                    src={getImageCandidates(schoolLogo)[0] || schoolLogo}
                     alt="Pratonton Logo Sekolah"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-contain p-1"
                   />
                 ) : (
@@ -356,8 +359,9 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
               <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
                 {ts25Logo ? (
                   <img
-                    src={ts25Logo}
+                    src={getImageCandidates(ts25Logo)[0] || ts25Logo}
                     alt="Pratonton Logo TS25"
+                    referrerPolicy="no-referrer"
                     className="w-full h-full object-contain p-1"
                   />
                 ) : (
@@ -568,8 +572,8 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
             placeholder="https://script.google.com/macros/s/AKfycb.../exec"
             className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
           />
-          <p className="text-xs text-slate-500 mt-1.5">
-            Deploy sebagai <span className="font-medium text-slate-700">Web App</span> (*Execute as: Me*, *Who has access: Anyone*). Gunakan <code className="font-mono-tabular">LockService.getScriptLock().waitLock(30000)</code> dalam <code className="font-mono-tabular">doPost(e)</code> untuk keselamatan pengisian serentak.
+          <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+            Deploy sebagai <span className="font-medium text-slate-700">Web App</span> (<em>Execute as: Me</em>, <em>Who has access: <strong>Anyone</strong></em> — jangan pilih <em>Anyone with Google account</em>). URL mesti berakhir dengan <code className="font-mono-tabular">/exec</code>. Jika akaun DELIMa (<code className="font-mono-tabular">@moe-dl.edu.my</code>) menyekat pilihan <em>Anyone</em>, gunakan akaun <code className="font-mono-tabular">@gmail.com</code> biasa.
           </p>
         </div>
 
@@ -585,6 +589,18 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
               {testing ? 'Menguji Sambungan...' : 'Uji & Aktifkan Sambungan GAS'}
             </span>
           </button>
+
+          {gasUrl.trim().startsWith('https://script.google.com/') && (
+            <a
+              href={gasUrl.trim()}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>Semak URL di Tab Baharu</span>
+            </a>
+          )}
 
           {mode === 'gas' && (
             <button

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { getImageCandidates } from '../utils/driveImageUrl';
 
 interface SchoolLogoItemProps {
   src?: string;
@@ -11,11 +12,22 @@ export const SchoolCrestLogo: React.FC<SchoolLogoItemProps> = ({
   alt,
   className = 'w-10 h-10',
 }) => {
-  if (src) {
+  const candidates = useMemo(() => getImageCandidates(src), [src]);
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [src]);
+
+  const activeSrc = candidates[idx];
+
+  if (activeSrc) {
     return (
       <img
-        src={src}
+        src={activeSrc}
         alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setIdx((prev) => prev + 1)}
         className={`${className} rounded-lg bg-white object-contain p-0.5 border border-slate-200/80 shrink-0`}
       />
     );
@@ -61,11 +73,22 @@ export const Ts25BadgeLogo: React.FC<SchoolLogoItemProps> = ({
   alt,
   className = 'w-10 h-10',
 }) => {
-  if (src) {
+  const candidates = useMemo(() => getImageCandidates(src), [src]);
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [src]);
+
+  const activeSrc = candidates[idx];
+
+  if (activeSrc) {
     return (
       <img
-        src={src}
+        src={activeSrc}
         alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setIdx((prev) => prev + 1)}
         className={`${className} rounded-lg bg-white object-contain p-0.5 border border-slate-200/80 shrink-0`}
       />
     );

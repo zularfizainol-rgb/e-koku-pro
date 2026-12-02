@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ImageOff } from 'lucide-react';
+import { getImageCandidates } from '../utils/driveImageUrl';
 
 interface ImageWithFallbackProps {
   src?: string;
@@ -14,9 +15,16 @@ export const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
   className = '',
   fallbackLabel = 'Tiada Gambar',
 }) => {
-  const [failed, setFailed] = useState(false);
+  const candidates = useMemo(() => getImageCandidates(src), [src]);
+  const [idx, setIdx] = useState(0);
 
-  if (!src || failed) {
+  useEffect(() => {
+    setIdx(0);
+  }, [src]);
+
+  const activeSrc = candidates[idx];
+
+  if (!activeSrc) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-slate-100 text-slate-400 select-none ${className}`}
@@ -33,10 +41,10 @@ export const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
 
   return (
     <img
-      src={src}
+      src={activeSrc}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setIdx((prev) => prev + 1)}
       className={className}
     />
   );
