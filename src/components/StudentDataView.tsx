@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   CheckCircle2,
@@ -30,6 +30,8 @@ import {
 import {
   findUnitKategori,
   normalizeKategoriUnit,
+  normalizeKelasDisplay,
+  normalizeKelasKey,
   normalizeStudentIc,
   normalizeTahunLabel,
   normalizeUnitKey,
@@ -456,24 +458,58 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
     return Array.from(map.values());
   }, [ahli, units]);
 
-  const availableClasses = useMemo(() => {
-    const set = new Set<string>();
+  const availableAliran = useMemo(() => {
+    const set = new Set<string>(ALIRAN_TAHUN);
     for (const p of studentProfiles) {
-      if (tahunFilter !== 'Semua' && p.tahun !== tahunFilter) continue;
-      if (p.kelas.trim()) set.add(p.kelas.trim());
+      if (p.tahun.trim()) set.add(p.tahun.trim());
     }
     return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, 'ms', { numeric: true, sensitivity: 'base' })
+    );
+  }, [studentProfiles]);
+
+  const availableClasses = useMemo(() => {
+    const classMap = new Map<string, string>();
+    for (const p of studentProfiles) {
+      if (tahunFilter !== 'Semua' && p.tahun !== tahunFilter) continue;
+      const display = normalizeKelasDisplay(p.kelas);
+      const key = normalizeKelasKey(display);
+      if (key && !classMap.has(key)) {
+        classMap.set(key, display);
+      }
+    }
+    return Array.from(classMap.values()).sort((a, b) =>
       a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
     );
   }, [studentProfiles, tahunFilter]);
 
+  useEffect(() => {
+    if (
+      kelasFilter !== 'Semua' &&
+      !availableClasses.some((k) => normalizeKelasKey(k) === normalizeKelasKey(kelasFilter))
+    ) {
+      setKelasFilter('Semua');
+    }
+  }, [availableClasses, kelasFilter]);
+
+  useEffect(() => {
+    if (
+      unitFilter !== 'Semua' &&
+      !units.some((u) => normalizeUnitKey(u.name) === normalizeUnitKey(unitFilter))
+    ) {
+      setUnitFilter('Semua');
+    }
+  }, [units, unitFilter]);
+
   const filteredProfiles = useMemo(() => {
     const q = search.trim().toLowerCase();
     const qCompact = q.replace(/[-\s]/g, '');
+    const targetKelasKey = normalizeKelasKey(kelasFilter);
     const targetUnitKey = normalizeUnitKey(unitFilter);
     return studentProfiles.filter((p) => {
       const matchTahun = tahunFilter === 'Semua' || p.tahun === tahunFilter;
-      const matchKelas = kelasFilter === 'Semua' || p.kelas.trim() === kelasFilter;
+      const matchKelas =
+        kelasFilter === 'Semua' || normalizeKelasKey(p.kelas) === targetKelasKey;
       const matchUnit =
         unitFilter === 'Semua' ||
         normalizeUnitKey(p.beruniform?.unit) === targetUnitKey ||
@@ -489,6 +525,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           (normalizeStudentIc(p.studentId).toLowerCase().includes(qCompact) ||
             normalizeStudentIc(p.noIc).toLowerCase().includes(qCompact))) ||
         p.kelas.toLowerCase().includes(q) ||
+        p.tahun.toLowerCase().includes(q) ||
         (p.beruniform?.unit || '').toLowerCase().includes(q) ||
         (p.kelab?.unit || '').toLowerCase().includes(q) ||
         (p.sukan?.unit || '').toLowerCase().includes(q) ||
@@ -496,6 +533,29 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       return matchTahun && matchKelas && matchUnit && matchQ;
     });
   }, [studentProfiles, search, tahunFilter, kelasFilter, unitFilter]);
+
+  const filteredGenderStats = useMemo(() => {
+    let lelaki = 0;
+    let perempuan = 0;
+    for (const p of filteredProfiles) {
+      if (p.jantina === 'P') perempuan++;
+      else lelaki++;
+    }
+    return { lelaki, perempuan };
+  }, [filteredProfiles]);
+
+  const hasActiveFilter =
+    Boolean(search.trim()) ||
+    tahunFilter !== 'Semua' ||
+    kelasFilter !== 'Semua' ||
+    unitFilter !== 'Semua';
+
+  function handleResetFilters() {
+    setSearch('');
+    setTahunFilter('Semua');
+    setKelasFilter('Semua');
+    setUnitFilter('Semua');
+  }
 
   async function handleConfirmDeleteStudent() {
     if (!confirmDeleteStudent) return;
@@ -1670,8 +1730,8 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {['Semua', ...ALIRAN_TAHUN].map((t) => (
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+              {['Semua', ...availableAliran].map((t) => (
                 <button
                   key={t}
                   type="button"
@@ -1740,10 +1800,34 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           </div>
         </div>
 
+        {/* Counter Bilangan Murid Dipaparkan */}
+        <div className="px-6 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            <span className="font-semibold text-slate-900 font-mono-tabular">
+              Bilangan Murid: {filteredProfiles.length} / {studentProfiles.length} Murid
+            </span>
+            <span className="text-slate-500 font-mono-tabular">
+              Lelaki: <strong className="text-slate-800">{filteredGenderStats.lelaki}</strong> · Perempuan:{' '}
+              <strong className="text-slate-800">{filteredGenderStats.perempuan}</strong>
+            </span>
+          </div>
+
+          {hasActiveFilter && (
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="text-xs font-semibold text-[#0F3D5E] hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Set Semula Tapisan
+            </button>
+          )}
+        </div>
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                <th className="py-3 px-4 w-12 whitespace-nowrap">Bil.</th>
                 <th className="py-3 px-5 whitespace-nowrap">ID Murid (No. IC)</th>
                 <th className="py-3 px-4">Nama Murid & Aliran</th>
                 <th className="py-3 px-4 whitespace-nowrap">Unit Beruniform</th>
@@ -1756,13 +1840,16 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
             <tbody className="divide-y divide-slate-100">
               {filteredProfiles.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-xs text-slate-500">
+                  <td colSpan={8} className="py-10 text-center text-xs text-slate-500">
                     Tiada rekod murid ditemui.
                   </td>
                 </tr>
               ) : (
-                filteredProfiles.map((p) => (
+                filteredProfiles.map((p, idx) => (
                   <tr key={p.studentId} className="hover:bg-slate-50/70">
+                    <td className="py-3.5 px-4 font-mono-tabular text-xs text-slate-500 align-top">
+                      {idx + 1}
+                    </td>
                     <td className="py-3.5 px-5 font-mono-tabular text-xs font-medium text-slate-600 whitespace-nowrap align-top">
                       <div>{p.noIc || p.studentId}</div>
                       {p.noIc &&

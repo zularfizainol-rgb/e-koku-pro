@@ -470,11 +470,16 @@ function doGet() {
     });
 
     var profilRows = readSheetRows_(ss, 'Profil_Sekolah');
-    var schoolProfile = profilRows.length > 0 ? {
-      schoolName: String(profilRows[0].schoolName || ''),
-      schoolCode: String(profilRows[0].schoolCode || ''),
-      schoolLogo: String(profilRows[0].schoolLogo || ''),
-      ts25Logo: String(profilRows[0].ts25Logo || '')
+    var pRow0 = profilRows.length > 0 ? profilRows[0] : null;
+    var pName = pRow0 ? pickField_(pRow0, ['schoolName', 'namaSekolah', 'sekolah']) : '';
+    var pCode = pRow0 ? pickField_(pRow0, ['schoolCode', 'kodSekolah', 'kod']) : '';
+    var pSLogo = pRow0 ? pickField_(pRow0, ['schoolLogo', 'logoSekolah']) : '';
+    var pTLogo = pRow0 ? pickField_(pRow0, ['ts25Logo', 'logoTs25']) : '';
+    var schoolProfile = (pName || pCode || pSLogo || pTLogo) ? {
+      schoolName: pName,
+      schoolCode: pCode,
+      schoolLogo: pSLogo,
+      ts25Logo: pTLogo
     } : undefined;
 
     return jsonOut_({
@@ -857,6 +862,7 @@ function doPost(e) {
 
     if (action === 'SAVE_SCHOOL_PROFILE') {
       var pSheet = ss.getSheetByName('Profil_Sekolah');
+      var pHeaders = getSheetHeaders_(pSheet, DB_CONFIG.SHEETS.Profil_Sekolah);
       var rawSLogo = String(data.schoolLogo || '');
       var rawTLogo = String(data.ts25Logo || '');
       var sLogo = rawSLogo && rawSLogo.length <= 45000 ? rawSLogo : saveBase64ToDrive_(rawSLogo, 'logo_sekolah');
@@ -867,7 +873,7 @@ function doPost(e) {
         schoolLogo: sLogo,
         ts25Logo: tLogo
       };
-      var pRow = writeRowByHeaders_(DB_CONFIG.SHEETS.Profil_Sekolah, pObj);
+      var pRow = writeRowByHeaders_(pHeaders, pObj);
       if (pSheet.getLastRow() > 1) {
         pSheet.getRange(2, 1, 1, pRow.length).setValues([pRow]);
       } else {

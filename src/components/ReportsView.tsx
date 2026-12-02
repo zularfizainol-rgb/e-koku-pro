@@ -90,7 +90,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [unit, setUnit] = useState(
     () => units.find((u) => u.type === 'Unit Beruniform')?.name || ''
   );
-  const [week, setWeek] = useState('Minggu 6');
+  const [week, setWeek] = useState('Minggu 1');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
 
   // 3-Aliran Attendance (Tahun 4 / 5 / 6)
@@ -138,7 +138,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     } else if (nextCategory === 'Laporan Pertandingan / Program') {
       setWeek(PERINGKAT_PROGRAM_OPTIONS[0]);
     } else {
-      setWeek('Minggu 6');
+      setWeek('Minggu 1');
     }
   }
 
@@ -161,7 +161,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const effectiveCategory = normalizeReportCategory(r.reportCategory);
     const matchReportType =
       reportTypeFilter === 'Semua' || effectiveCategory === reportTypeFilter;
-    const matchStatus = statusFilter === 'Semua' || r.status === statusFilter;
+    const matchStatus =
+      statusFilter === 'Semua' || String(r.status || '').trim() === statusFilter;
     const q = search.trim().toLowerCase();
     const matchSearch =
       !q ||

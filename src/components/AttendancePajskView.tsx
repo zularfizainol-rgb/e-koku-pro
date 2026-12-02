@@ -25,6 +25,8 @@ import {
 import { DEFAULT_SCHOOL_PROFILE, postEkokuAction } from '../services/ekokuApi';
 import {
   findUnitKategori,
+  normalizeKelasDisplay,
+  normalizeKelasKey,
   normalizeStudentIc,
   normalizeTahunLabel,
   normalizeUnitKey,
@@ -51,11 +53,9 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [subTab, setSubTab] = useState<'attendance' | 'members'>('attendance');
   const [selectedMainUnit, setSelectedMainUnit] = useState<'Semua' | KategoriUnit>('Semua');
   const [selectedUnit, setSelectedUnit] = useState<string>('Semua');
-  const [selectedWeek, setSelectedWeek] = useState('Minggu 4');
+  const [selectedWeek, setSelectedWeek] = useState('Minggu 1');
   const [meetingDate, setMeetingDate] = useState(new Date().toISOString().slice(0, 10));
-  const [aliranFilter, setAliranFilter] = useState<'Semua' | 'Tahun 4' | 'Tahun 5' | 'Tahun 6'>(
-    'Semua'
-  );
+  const [aliranFilter, setAliranFilter] = useState<string>('Semua');
   const [kelasFilter, setKelasFilter] = useState('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [absentIds, setAbsentIds] = useState<string[]>([]);
@@ -87,7 +87,9 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   function handleMainUnitChange(nextMain: 'Semua' | KategoriUnit) {
     setSelectedMainUnit(nextMain);
     if (nextMain !== 'Semua' && selectedUnit !== 'Semua') {
-      const unitMeta = units.find((u) => u.name === selectedUnit);
+      const unitMeta = units.find(
+        (u) => normalizeUnitKey(u.name) === normalizeUnitKey(selectedUnit)
+      );
       if (unitMeta?.type !== nextMain) {
         setSelectedUnit('Semua');
       }
@@ -99,6 +101,15 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     setSelectedUnit(nextSub);
     setKelasFilter('Semua');
   }
+
+  useEffect(() => {
+    if (
+      selectedUnit !== 'Semua' &&
+      !filteredSubUnits.some((u) => normalizeUnitKey(u.name) === normalizeUnitKey(selectedUnit))
+    ) {
+      setSelectedUnit('Semua');
+    }
+  }, [filteredSubUnits, selectedUnit]);
 
   const allowedUnitNames = useMemo(() => {
     if (selectedUnit !== 'Semua') return new Set([normalizeUnitKey(selectedUnit)]);
@@ -112,42 +123,82 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     return null;
   }, [units, selectedMainUnit, selectedUnit]);
 
-  const unitMembers = useMemo(
-    () =>
-      allowedUnitNames
-        ? ahli.filter((a) => allowedUnitNames.has(normalizeUnitKey(a.unit)))
-        : ahli,
-    [ahli, allowedUnitNames]
-  );
+  const unitMembers = useMemo(() => {
+    if (selectedUnit !== 'Semua') {
+      const targetKey = normalizeUnitKey(selectedUnit);
+      return ahli.filter((a) => normalizeUnitKey(a.unit) === targetKey);
+    }
+    if (selectedMainUnit !== 'Semua') {
+      return ahli.filter(
+        (a) =>
+          (allowedUnitNames && allowedUnitNames.has(normalizeUnitKey(a.unit))) ||
+          findUnitKategori(a.unit, units, a.kategori) === selectedMainUnit
+      );
+    }
+    return ahli;
+  }, [ahli, units, selectedMainUnit, selectedUnit, allowedUnitNames]);
 
-  const visibleLogs = useMemo(
-    () =>
-      allowedUnitNames
-        ? kehadiran.filter((k) => allowedUnitNames.has(normalizeUnitKey(k.unit)))
-        : kehadiran,
-    [kehadiran, allowedUnitNames]
-  );
+  const visibleLogs = useMemo(() => {
+    if (selectedUnit !== 'Semua') {
+      const targetKey = normalizeUnitKey(selectedUnit);
+      return kehadiran.filter((k) => normalizeUnitKey(k.unit) === targetKey);
+    }
+    if (selectedMainUnit !== 'Semua') {
+      return kehadiran.filter(
+        (k) =>
+          (allowedUnitNames && allowedUnitNames.has(normalizeUnitKey(k.unit))) ||
+          findUnitKategori(k.unit, units) === selectedMainUnit
+      );
+    }
+    return kehadiran;
+  }, [kehadiran, units, selectedMainUnit, selectedUnit, allowedUnitNames]);
+
+  const availableAliran = useMemo(() => {
+    const set = new Set<string>(ALIRAN_LIST);
+    for (const m of unitMembers) {
+      const lbl = normalizeTahunLabel(m.tahun, m.kelas);
+      if (lbl.trim()) set.add(lbl.trim());
+    }
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, 'ms', { numeric: true, sensitivity: 'base' })
+    );
+  }, [unitMembers]);
 
   const availableClasses = useMemo(() => {
-    const set = new Set<string>();
+    const classMap = new Map<string, string>();
     for (const m of unitMembers) {
       if (aliranFilter !== 'Semua' && normalizeTahunLabel(m.tahun, m.kelas) !== aliranFilter) {
         continue;
       }
-      if (m.kelas.trim()) set.add(m.kelas.trim());
+      const display = normalizeKelasDisplay(m.kelas);
+      const key = normalizeKelasKey(display);
+      if (key && !classMap.has(key)) {
+        classMap.set(key, display);
+      }
     }
-    return Array.from(set).sort((a, b) =>
+    return Array.from(classMap.values()).sort((a, b) =>
       a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
     );
   }, [unitMembers, aliranFilter]);
 
+  useEffect(() => {
+    if (
+      kelasFilter !== 'Semua' &&
+      !availableClasses.some((k) => normalizeKelasKey(k) === normalizeKelasKey(kelasFilter))
+    ) {
+      setKelasFilter('Semua');
+    }
+  }, [availableClasses, kelasFilter]);
+
   const visibleMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qCompact = q.replace(/[-\s]/g, '');
+    const targetKelasKey = normalizeKelasKey(kelasFilter);
     return unitMembers.filter((m) => {
       const matchAliran =
         aliranFilter === 'Semua' || normalizeTahunLabel(m.tahun, m.kelas) === aliranFilter;
-      const matchKelas = kelasFilter === 'Semua' || m.kelas.trim() === kelasFilter;
+      const matchKelas =
+        kelasFilter === 'Semua' || normalizeKelasKey(m.kelas) === targetKelasKey;
       const matchSearch =
         !q ||
         m.name.toLowerCase().includes(q) ||
@@ -157,6 +208,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
           (normalizeStudentIc(m.studentId).toLowerCase().includes(qCompact) ||
             normalizeStudentIc(m.noIc).toLowerCase().includes(qCompact))) ||
         m.kelas.toLowerCase().includes(q) ||
+        m.tahun.toLowerCase().includes(q) ||
         m.unit.toLowerCase().includes(q) ||
         m.jawatan.toLowerCase().includes(q);
       return matchAliran && matchKelas && matchSearch;
@@ -167,6 +219,48 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     () => new Set(absentIds.map((id) => normalizeStudentIc(id).toLowerCase()).filter(Boolean)),
     [absentIds]
   );
+
+  const uniqueUnitStudentsCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const m of unitMembers) {
+      const sid = normalizeStudentIc(m.noIc || m.studentId).toLowerCase();
+      if (sid) ids.add(sid);
+    }
+    return ids.size;
+  }, [unitMembers]);
+
+  const uniqueVisibleStudentsCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const m of visibleMembers) {
+      const sid = normalizeStudentIc(m.noIc || m.studentId).toLowerCase();
+      if (sid) ids.add(sid);
+    }
+    return ids.size;
+  }, [visibleMembers]);
+
+  const filteredAbsentCount = useMemo(() => {
+    if (selectedUnit === 'Semua') return 0;
+    return visibleMembers.filter((m) =>
+      absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+    ).length;
+  }, [visibleMembers, absentKeySet, selectedUnit]);
+
+  const filteredHadirCount = Math.max(0, visibleMembers.length - filteredAbsentCount);
+
+  const hasActiveFilter =
+    selectedMainUnit !== 'Semua' ||
+    selectedUnit !== 'Semua' ||
+    aliranFilter !== 'Semua' ||
+    kelasFilter !== 'Semua' ||
+    Boolean(searchQuery.trim());
+
+  function handleResetFilters() {
+    setSelectedMainUnit('Semua');
+    setSelectedUnit('Semua');
+    setAliranFilter('Semua');
+    setKelasFilter('Semua');
+    setSearchQuery('');
+  }
 
   // Per-stream stats for Tahun 4, Tahun 5, Tahun 6
   const streamStats = useMemo(() => {
@@ -596,8 +690,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  {(['Semua', 'Tahun 4', 'Tahun 5', 'Tahun 6'] as const).map((al) => (
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
+                  {(['Semua', ...availableAliran] as const).map((al) => (
                     <button
                       key={al}
                       type="button"
@@ -630,12 +724,6 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                   ))}
                 </select>
 
-                <div className="text-sm font-semibold font-mono-tabular text-slate-900 px-1">
-                  {selectedUnit === 'Semua'
-                    ? `Paparan: ${visibleMembers.length}`
-                    : `Jumlah: ${totalHadir} / ${totalAhli}`}
-                </div>
-
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -647,23 +735,69 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
               </div>
             </div>
 
-            {visibleMembers.length === 0 ? (
-              <div className="p-10 text-center">
-                <p className="text-sm text-slate-600 mb-3">
-                  Tiada ahli ditemui bagi tapisan yang dipilih.
-                </p>
+            {/* Counter Bilangan Murid Selepas Ditapis */}
+            <div className="px-6 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                <span className="font-semibold text-slate-900 font-mono-tabular">
+                  Bilangan Dipaparkan: {visibleMembers.length} / {unitMembers.length} Ahli
+                </span>
+                {selectedUnit === 'Semua' ? (
+                  <span className="text-slate-500 font-mono-tabular">
+                    ({uniqueVisibleStudentsCount} / {uniqueUnitStudentsCount} murid unik)
+                  </span>
+                ) : (
+                  <span className="text-slate-600 font-mono-tabular">
+                    Tapisan Semasa:{' '}
+                    <strong className="text-emerald-700">{filteredHadirCount} Hadir</strong> ·{' '}
+                    <strong className="text-red-700">{filteredAbsentCount} Tidak Hadir</strong>
+                    <span className="text-slate-400 mx-2">|</span>
+                    Keseluruhan Unit:{' '}
+                    <strong className="text-slate-900">
+                      {totalHadir} / {totalAhli} Hadir
+                    </strong>
+                  </span>
+                )}
+              </div>
+
+              {hasActiveFilter && (
                 <button
                   type="button"
-                  onClick={() => openEditMember()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] cursor-pointer"
+                  onClick={handleResetFilters}
+                  className="text-xs font-semibold text-[#0F3D5E] hover:underline whitespace-nowrap cursor-pointer"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Daftar Ahli Baharu</span>
+                  Set Semula Tapisan
                 </button>
+              )}
+            </div>
+
+            {visibleMembers.length === 0 ? (
+              <div className="p-10 text-center space-y-3">
+                <p className="text-sm text-slate-600">
+                  Tiada ahli ditemui bagi tapisan yang dipilih.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      <span>Set Semula Tapisan</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openEditMember()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Daftar Ahli Baharu</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {visibleMembers.map((m) => {
+                {visibleMembers.map((m, idx) => {
                   const isAbsent =
                     selectedUnit !== 'Semua' &&
                     absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase());
@@ -680,25 +814,30 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                             : 'hover:bg-slate-50 cursor-pointer'
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-mono-tabular mb-0.5">
-                          <span>{m.noIc || m.studentId}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-sans font-medium text-slate-700">
-                            {m.tahun}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-sans">{m.kelas}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-sans font-semibold text-[#0F3D5E]">
-                            {m.unit}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-sans">{m.jawatan}</span>
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span className="font-mono-tabular text-xs font-semibold text-slate-400 w-7 pt-0.5 shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-mono-tabular mb-0.5">
+                            <span>{m.noIc || m.studentId}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-sans font-medium text-slate-700">
+                              {m.tahun}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-sans">{m.kelas}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-sans font-semibold text-[#0F3D5E]">
+                              {m.unit}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-sans">{m.jawatan}</span>
+                          </div>
+                          <p className="text-sm font-medium text-slate-900 truncate">
+                            {m.name}
+                          </p>
                         </div>
-                        <p className="text-sm font-medium text-slate-900 truncate">
-                          {m.name}
-                        </p>
                       </div>
 
                       <div className="shrink-0">
@@ -852,8 +991,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
-              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
-                {(['Semua', 'Tahun 4', 'Tahun 5', 'Tahun 6'] as const).map((al) => (
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start overflow-x-auto">
+                {(['Semua', ...availableAliran] as const).map((al) => (
                   <button
                     key={al}
                     type="button"
@@ -895,6 +1034,26 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet">
+            <div className="px-6 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                <span className="font-semibold text-slate-900 font-mono-tabular">
+                  Bilangan Dipaparkan: {visibleMembers.length} / {unitMembers.length} Rekod
+                </span>
+                <span className="text-slate-500 font-mono-tabular">
+                  ({uniqueVisibleStudentsCount} Murid Unik)
+                </span>
+              </div>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-xs font-semibold text-[#0F3D5E] hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Set Semula Tapisan
+                </button>
+              )}
+            </div>
+
             <div className="hidden print:flex items-center justify-between gap-4 pb-4 mb-4 border-b-2 border-slate-800">
               <div className="flex items-center gap-2">
                 <SchoolCrestLogo

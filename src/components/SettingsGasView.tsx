@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
@@ -38,7 +38,7 @@ import {
 } from '../types/ekoku';
 import { compressImageToBase64 } from '../utils/imageCompress';
 import { GAS_SCRIPT_TEMPLATE } from '../utils/gasTemplate';
-import { getImageCandidates } from '../utils/driveImageUrl';
+import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface SettingsGasViewProps {
   schoolProfile?: SchoolProfile;
@@ -111,6 +111,14 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     text: string;
   } | null>(null);
 
+  useEffect(() => {
+    if (!schoolProfile) return;
+    setSchoolName(schoolProfile.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName);
+    setSchoolCode(schoolProfile.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode);
+    setSchoolLogo(schoolProfile.schoolLogo || '');
+    setTs25Logo(schoolProfile.ts25Logo || '');
+  }, [schoolProfile]);
+
   // School unit management state
   const [newUnitKategori, setNewUnitKategori] =
     useState<KategoriUnit>('Unit Beruniform');
@@ -158,7 +166,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     if (!file) return;
     setSchoolFeedback(null);
     try {
-      const compressed = await compressImageToBase64(file, 260, 0.82);
+      const compressed = await compressImageToBase64(file, 220, 0.80);
       if (target === 'school') setSchoolLogo(compressed);
       else setTs25Logo(compressed);
     } catch (err) {
@@ -493,11 +501,10 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
                 {schoolLogo ? (
-                  <img
-                    src={getImageCandidates(schoolLogo)[0] || schoolLogo}
+                  <SchoolCrestLogo
+                    src={schoolLogo}
                     alt="Pratonton Logo Sekolah"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain p-1"
+                    className="w-16 h-16"
                   />
                 ) : (
                   <span className="text-[11px] text-slate-400 text-center px-1">
@@ -543,11 +550,10 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
                 {ts25Logo ? (
-                  <img
-                    src={getImageCandidates(ts25Logo)[0] || ts25Logo}
+                  <Ts25BadgeLogo
+                    src={ts25Logo}
                     alt="Pratonton Logo TS25"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain p-1"
+                    className="w-16 h-16"
                   />
                 ) : (
                   <span className="text-[11px] text-slate-400 text-center px-1">

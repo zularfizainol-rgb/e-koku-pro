@@ -150,7 +150,8 @@ export default function App() {
               <span className="text-sm font-bold text-slate-900 truncate block">
                 {schoolProfile?.schoolName || 'Portal Semakan Kokurikulum'}
               </span>
-              <span className="text-[11px] text-slate-500 block truncate">
+              <span className="text-[11px] text-slate-500 block truncate font-mono-tabular">
+                {schoolProfile?.schoolCode ? `${schoolProfile.schoolCode} · ` : ''}
                 Portal Ibu Bapa &amp; Penjaga
               </span>
             </div>

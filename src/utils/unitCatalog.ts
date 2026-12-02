@@ -177,6 +177,16 @@ export function normalizeUnitKey(unitName?: string | null): string {
     .toLowerCase();
 }
 
+export function normalizeKelasDisplay(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+export function normalizeKelasKey(raw?: string | null): string {
+  return normalizeKelasDisplay(raw).toLowerCase();
+}
+
 export function normalizeTahunLabel(raw?: string | null, fallbackKelas = ''): string {
   const cleaned = String(raw || '').trim();
   if (cleaned) {

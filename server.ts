@@ -816,16 +816,20 @@ async function startServer() {
     }
   });
 
+  const distPath = path.resolve(BASE_DIR, 'dist');
+  const distIndexPath = path.join(distPath, 'index.html');
+  const hasDistBuild = fs.existsSync(distIndexPath);
   const isProduction =
-    process.env.NODE_ENV === 'production' ||
-    process.env.npm_lifecycle_event === 'start' ||
-    Boolean(process.env.K_SERVICE);
+    hasDistBuild &&
+    process.env.NODE_ENV !== 'development' &&
+    (process.env.NODE_ENV === 'production' ||
+      process.env.npm_lifecycle_event === 'start' ||
+      Boolean(process.env.K_SERVICE));
 
   if (isProduction) {
-    const distPath = path.resolve(BASE_DIR, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(distIndexPath);
     });
   } else {
     const vite = await createViteServer({
