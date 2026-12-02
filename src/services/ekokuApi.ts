@@ -410,7 +410,9 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     | 'SAVE_UNITS'
     | 'UPDATE_UNIT'
     | 'DELETE_UNIT'
-    | 'CLEAR_UNITS',
+    | 'CLEAR_UNITS'
+    | 'SYNC_AND_CLEAN_DB'
+    | 'CLEAR_ALL_DATA',
   data: unknown
 ): Promise<{ status: string; message?: string } & T> {
   const mode = getBackendMode();
@@ -418,11 +420,35 @@ export async function postEkokuAction<T = Record<string, unknown>>(
   const payload = { action, data };
 
   if (mode === 'gas' && gasUrl) {
-    return fetchGasPost<T>(gasUrl, payload);
+    const res = await fetchGasPost<T>(gasUrl, payload);
+    if (action === 'CLEAR_ALL_DATA') {
+      try {
+        applyStaticAction('CLEAR_ALL_DATA', data);
+      } catch {
+        // Ignore storage errors
+      }
+      if (!(data as { keepSchoolProfile?: boolean } | undefined)?.keepSchoolProfile) {
+        saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
+      }
+      try {
+        await fetch('/api/ekoku', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        // Ignore if static host
+      }
+    }
+    return res;
   }
 
   if (staticHostFallbackActive) {
-    return applyStaticAction<T>(action, data);
+    const fallbackRes = applyStaticAction<T>(action, data);
+    if (action === 'CLEAR_ALL_DATA' && !(data as { keepSchoolProfile?: boolean } | undefined)?.keepSchoolProfile) {
+      saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
+    }
+    return fallbackRes;
   }
 
   const res = await fetch('/api/ekoku', {
@@ -433,7 +459,11 @@ export async function postEkokuAction<T = Record<string, unknown>>(
   const contentType = res.headers.get('content-type') || '';
   if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
     staticHostFallbackActive = true;
-    return applyStaticAction<T>(action, data);
+    const fallbackRes = applyStaticAction<T>(action, data);
+    if (action === 'CLEAR_ALL_DATA' && !(data as { keepSchoolProfile?: boolean } | undefined)?.keepSchoolProfile) {
+      saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
+    }
+    return fallbackRes;
   }
   if (!res.ok) {
     throw new Error(`Ralat pelayan (${res.status})`);
@@ -441,6 +471,16 @@ export async function postEkokuAction<T = Record<string, unknown>>(
   const json = await res.json();
   if (json.status === 'error') {
     throw new Error(json.message || 'Tindakan gagal');
+  }
+  if (action === 'CLEAR_ALL_DATA') {
+    try {
+      applyStaticAction('CLEAR_ALL_DATA', data);
+    } catch {
+      // Ignore storage errors
+    }
+    if (!(data as { keepSchoolProfile?: boolean } | undefined)?.keepSchoolProfile) {
+      saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
+    }
   }
   return json;
 }

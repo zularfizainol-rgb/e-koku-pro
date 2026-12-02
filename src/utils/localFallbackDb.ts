@@ -137,19 +137,30 @@ function normalizeStaticStudentIds(db: LocalDbState): boolean {
   const dedupedAhli: AhliJawatan[] = [];
   const rowMap = new Map<string, number>();
 
+  const zeroPrefixed12Map = new Map<string, string>();
   for (const a of db.ahli || []) {
-    const cleanIc = normalizeStudentIc(a.noIc);
-    const cleanSid = normalizeStudentIc(a.studentId);
+    const rawIc = normalizeStudentIc(a.noIc) || normalizeStudentIc(a.studentId);
+    if (/^0\d{11}$/.test(rawIc)) {
+      zeroPrefixed12Map.set(rawIc.slice(1), rawIc);
+    }
+  }
+
+  for (const a of db.ahli || []) {
+    let cleanIc = normalizeStudentIc(a.noIc);
+    let cleanSid = normalizeStudentIc(a.studentId);
+    if (/^\d{11}$/.test(cleanIc) && zeroPrefixed12Map.has(cleanIc)) {
+      cleanIc = zeroPrefixed12Map.get(cleanIc)!;
+    }
+    if (/^\d{11}$/.test(cleanSid) && zeroPrefixed12Map.has(cleanSid)) {
+      cleanSid = zeroPrefixed12Map.get(cleanSid)!;
+    }
     const resolvedId = cleanIc || cleanSid;
     if (!resolvedId) continue;
-    const resolvedNoIc = cleanIc || cleanSid;
+    const resolvedNoIc = resolvedId;
     if (cleanSid && cleanSid.toLowerCase() !== resolvedId.toLowerCase()) {
       aliasMap.set(cleanSid.toLowerCase(), resolvedId);
     }
-    if (
-      a.studentId !== resolvedId ||
-      (a.noIc || '') !== resolvedNoIc
-    ) {
+    if (a.studentId !== resolvedId || (a.noIc || '') !== resolvedNoIc) {
       changed = true;
     }
     const unitClean = String(a.unit || '').trim().replace(/\s+/g, ' ');
@@ -171,22 +182,42 @@ function normalizeStaticStudentIds(db: LocalDbState): boolean {
     }
   }
 
-  if (changed) {
+  if (changed || dedupedAhli.length !== (db.ahli || []).length) {
     db.ahli = dedupedAhli;
+    changed = true;
   }
 
   if (Array.isArray(db.kehadiran)) {
+    const attMap = new Map<string, RekodKehadiran>();
     for (const k of db.kehadiran) {
-      if (!Array.isArray(k.absentIds)) continue;
-      const nextAbsent = k.absentIds.map((rawId) => {
-        const norm = normalizeStudentIc(rawId);
-        const mapped = aliasMap.get(norm.toLowerCase());
-        const finalId = mapped || norm || String(rawId || '').trim();
-        if (finalId !== rawId) changed = true;
-        return finalId;
-      });
-      k.absentIds = nextAbsent;
+      const cleanUnit = String(k.unit || '').trim().replace(/\s+/g, ' ');
+      const cleanWeek = String(k.week || '').trim();
+      const nextAbsent = Array.isArray(k.absentIds)
+        ? Array.from(
+            new Set(
+              k.absentIds
+                .map((rawId) => {
+                  let norm = normalizeStudentIc(rawId);
+                  if (/^\d{11}$/.test(norm) && zeroPrefixed12Map.has(norm)) {
+                    norm = zeroPrefixed12Map.get(norm)!;
+                  }
+                  const mapped = aliasMap.get(norm.toLowerCase());
+                  const finalId = mapped || norm || String(rawId || '').trim();
+                  if (finalId !== rawId) changed = true;
+                  return finalId;
+                })
+                .filter(Boolean)
+            )
+          )
+        : [];
+      const key = `${normalizeUnitKey(cleanUnit)}||${cleanWeek.toLowerCase()}`;
+      attMap.set(key, { ...k, unit: cleanUnit, week: cleanWeek, absentIds: nextAbsent });
     }
+    const nextKehadiran = Array.from(attMap.values());
+    if (nextKehadiran.length !== db.kehadiran.length) {
+      changed = true;
+    }
+    db.kehadiran = nextKehadiran;
   }
 
   return changed;
@@ -499,16 +530,23 @@ export function applyStaticAction<T = Record<string, unknown>>(
   }
 
   if (action === 'SAVE_ATTENDANCE') {
+    const cleanUnit = String(data?.unit || '').trim().replace(/\s+/g, ' ');
+    const cleanWeek = String(data?.week || '').trim();
+    const targetUnitKey = normalizeUnitKey(cleanUnit);
     const idx = db.kehadiran.findIndex(
-      (k) => k.unit === data?.unit && k.week === data?.week
+      (k) =>
+        normalizeUnitKey(k.unit) === targetUnitKey &&
+        String(k.week || '').trim().toLowerCase() === cleanWeek.toLowerCase()
     );
     const record: RekodKehadiran = {
-      unit: String(data?.unit || ''),
-      week: String(data?.week || ''),
+      unit: cleanUnit,
+      week: cleanWeek,
       date: String(data?.date || ''),
       totalAhli: Number(data?.totalAhli || 0),
       totalHadir: Number(data?.totalHadir || 0),
-      absentIds: Array.isArray(data?.absentIds) ? data.absentIds.map(String) : [],
+      absentIds: Array.isArray(data?.absentIds)
+        ? data.absentIds.map((id: unknown) => normalizeStudentIc(String(id ?? ''))).filter(Boolean)
+        : [],
       absentNames: Array.isArray(data?.absentNames)
         ? data.absentNames.join(', ')
         : String(data?.absentNames || ''),
@@ -517,6 +555,51 @@ export function applyStaticAction<T = Record<string, unknown>>(
     else db.kehadiran.push(record);
     writeStaticDb(db);
     return { status: 'success', message: 'Rekod kehadiran disimpan.' } as { status: string; message?: string } & T;
+  }
+
+  if (action === 'SYNC_AND_CLEAN_DB') {
+    const beforeCount = (db.ahli || []).length;
+    normalizeStaticStudentIds(db);
+    for (const a of db.ahli || []) {
+      upsertStaticUnit(db, a.unit, a.kategori);
+    }
+    writeStaticDb(db);
+    const afterCount = (db.ahli || []).length;
+    const removedDuplicates = Math.max(0, beforeCount - afterCount);
+    return {
+      status: 'success',
+      removedDuplicates,
+      totalAhli: afterCount,
+      totalUnits: (db.units || []).length,
+      message:
+        removedDuplicates > 0
+          ? `Penyegerakan selesai: ${removedDuplicates} rekod duplikasi dibersihkan (${afterCount} rekod aktif).`
+          : `Pangkalan data disegerakkan (${afterCount} rekod aktif, tiada duplikasi).`,
+    } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'CLEAR_ALL_DATA') {
+    const keepSchool = data?.keepSchoolProfile !== false;
+    if (!keepSchool) {
+      db.schoolProfile = {
+        schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
+        schoolCode: 'BBA8201',
+        schoolLogo: '',
+        ts25Logo: '',
+      };
+    }
+    db.units = [];
+    db.reports = [];
+    db.takwim = [];
+    db.silibus = [];
+    db.carta = [];
+    db.ahli = [];
+    db.kehadiran = [];
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      message: 'Semua data kokurikulum telah dipadamkan.',
+    } as { status: string; message?: string } & T;
   }
 
   if (action === 'SAVE_SCHOOL_PROFILE') {

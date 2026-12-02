@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowUpDown,
   CheckCircle2,
   Pencil,
   Printer,
@@ -43,6 +45,19 @@ interface AttendancePajskViewProps {
 
 const ALIRAN_LIST = ['Tahun 4', 'Tahun 5', 'Tahun 6'] as const;
 
+type AttendanceSortOption =
+  | 'nama-asc'
+  | 'nama-desc'
+  | 'kelas-asc'
+  | 'aliran-asc'
+  | 'jawatan-desc'
+  | 'status-hadir';
+
+function parseWeekOrder(weekStr: string): number {
+  const m = String(weekStr || '').match(/(\d+)/);
+  return m ? Number(m[1]) : 999;
+}
+
 export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   ahli,
   kehadiran,
@@ -58,9 +73,11 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [aliranFilter, setAliranFilter] = useState<string>('Semua');
   const [kelasFilter, setKelasFilter] = useState('Semua');
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<AttendanceSortOption>('nama-asc');
   const [absentIds, setAbsentIds] = useState<string[]>([]);
   const [savingAtt, setSavingAtt] = useState(false);
   const [attMessage, setAttMessage] = useState('');
+  const [attError, setAttError] = useState('');
 
   // Member modal & delete state
   const [showMemberModal, setShowMemberModal] = useState(false);
@@ -123,34 +140,94 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     return null;
   }, [units, selectedMainUnit, selectedUnit]);
 
+  // Deduplicate ahli identically to Data Murid & recover stripped leading zeroes on 11-digit ICs
+  const dedupedAhli = useMemo<AhliJawatan[]>(() => {
+    const zeroPrefixedTwelve = new Set<string>();
+    for (const row of ahli) {
+      const cand = normalizeStudentIc(row.noIc || row.studentId);
+      if (/^0\d{11}$/.test(cand)) zeroPrefixedTwelve.add(cand);
+    }
+
+    const map = new Map<string, AhliJawatan>();
+    for (const row of ahli) {
+      const cleanNoIc = normalizeStudentIc(row.noIc);
+      const cleanSid = normalizeStudentIc(row.studentId);
+      let sid = cleanNoIc || cleanSid;
+      if (/^\d{11}$/.test(sid) && zeroPrefixedTwelve.has(`0${sid}`)) {
+        sid = `0${sid}`;
+      }
+      const normTahun = normalizeTahunLabel(row.tahun, row.kelas);
+      if (!sid && row.name) {
+        sid = `nonic_${row.name.trim().toLowerCase()}_${normTahun.toLowerCase()}_${(row.kelas || '').trim().toLowerCase()}`;
+      }
+      const unitClean = String(row.unit || '').trim().replace(/\s+/g, ' ');
+      if (!sid || !unitClean) continue;
+
+      const key = `${sid.toLowerCase()}||${normalizeUnitKey(unitClean)}`;
+      const normalizedRow: AhliJawatan = {
+        ...row,
+        studentId: sid,
+        noIc: cleanNoIc || cleanSid ? sid : row.noIc,
+        tahun: normTahun,
+        unit: unitClean,
+        jawatan: row.jawatan || 'Ahli Biasa',
+        skorJawatan: Number(row.skorJawatan || 2),
+      };
+
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, normalizedRow);
+      } else {
+        map.set(key, {
+          ...prev,
+          ...normalizedRow,
+          jawatan:
+            normalizedRow.jawatan && normalizedRow.jawatan !== 'Ahli Biasa'
+              ? normalizedRow.jawatan
+              : prev.jawatan,
+          skorJawatan: Math.max(normalizedRow.skorJawatan, prev.skorJawatan),
+          jantina: normalizedRow.jantina || prev.jantina,
+          kategori: normalizedRow.kategori || prev.kategori,
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [ahli]);
+
   const unitMembers = useMemo(() => {
     if (selectedUnit !== 'Semua') {
       const targetKey = normalizeUnitKey(selectedUnit);
-      return ahli.filter((a) => normalizeUnitKey(a.unit) === targetKey);
+      return dedupedAhli.filter((a) => normalizeUnitKey(a.unit) === targetKey);
     }
     if (selectedMainUnit !== 'Semua') {
-      return ahli.filter(
+      return dedupedAhli.filter(
         (a) =>
           (allowedUnitNames && allowedUnitNames.has(normalizeUnitKey(a.unit))) ||
           findUnitKategori(a.unit, units, a.kategori) === selectedMainUnit
       );
     }
-    return ahli;
-  }, [ahli, units, selectedMainUnit, selectedUnit, allowedUnitNames]);
+    return dedupedAhli;
+  }, [dedupedAhli, units, selectedMainUnit, selectedUnit, allowedUnitNames]);
 
   const visibleLogs = useMemo(() => {
-    if (selectedUnit !== 'Semua') {
-      const targetKey = normalizeUnitKey(selectedUnit);
-      return kehadiran.filter((k) => normalizeUnitKey(k.unit) === targetKey);
-    }
-    if (selectedMainUnit !== 'Semua') {
-      return kehadiran.filter(
-        (k) =>
-          (allowedUnitNames && allowedUnitNames.has(normalizeUnitKey(k.unit))) ||
-          findUnitKategori(k.unit, units) === selectedMainUnit
-      );
-    }
-    return kehadiran;
+    const base =
+      selectedUnit !== 'Semua'
+        ? kehadiran.filter((k) => normalizeUnitKey(k.unit) === normalizeUnitKey(selectedUnit))
+        : selectedMainUnit !== 'Semua'
+          ? kehadiran.filter(
+              (k) =>
+                (allowedUnitNames && allowedUnitNames.has(normalizeUnitKey(k.unit))) ||
+                findUnitKategori(k.unit, units) === selectedMainUnit
+            )
+          : kehadiran;
+
+    return [...base].sort((a, b) => {
+      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      const weekDiff = parseWeekOrder(b.week) - parseWeekOrder(a.week);
+      if (weekDiff !== 0) return weekDiff;
+      return a.unit.localeCompare(b.unit, 'ms', { sensitivity: 'base' });
+    });
   }, [kehadiran, units, selectedMainUnit, selectedUnit, allowedUnitNames]);
 
   const availableAliran = useMemo(() => {
@@ -190,11 +267,16 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     }
   }, [availableClasses, kelasFilter]);
 
+  const absentKeySet = useMemo(
+    () => new Set(absentIds.map((id) => normalizeStudentIc(id).toLowerCase()).filter(Boolean)),
+    [absentIds]
+  );
+
   const visibleMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const qCompact = q.replace(/[-\s]/g, '');
     const targetKelasKey = normalizeKelasKey(kelasFilter);
-    return unitMembers.filter((m) => {
+    const filtered = unitMembers.filter((m) => {
       const matchAliran =
         aliranFilter === 'Semua' || normalizeTahunLabel(m.tahun, m.kelas) === aliranFilter;
       const matchKelas =
@@ -213,12 +295,50 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
         m.jawatan.toLowerCase().includes(q);
       return matchAliran && matchKelas && matchSearch;
     });
-  }, [unitMembers, aliranFilter, kelasFilter, searchQuery]);
 
-  const absentKeySet = useMemo(
-    () => new Set(absentIds.map((id) => normalizeStudentIc(id).toLowerCase()).filter(Boolean)),
-    [absentIds]
-  );
+    return [...filtered].sort((a, b) => {
+      if (sortBy === 'nama-desc') {
+        return b.name.localeCompare(a.name, 'ms', { sensitivity: 'base' });
+      }
+      if (sortBy === 'kelas-asc') {
+        const kelasCmp = normalizeKelasDisplay(a.kelas).localeCompare(
+          normalizeKelasDisplay(b.kelas),
+          'ms',
+          { numeric: true, sensitivity: 'base' }
+        );
+        if (kelasCmp !== 0) return kelasCmp;
+        return a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' });
+      }
+      if (sortBy === 'aliran-asc') {
+        const aliranCmp = normalizeTahunLabel(a.tahun, a.kelas).localeCompare(
+          normalizeTahunLabel(b.tahun, b.kelas),
+          'ms',
+          { numeric: true, sensitivity: 'base' }
+        );
+        if (aliranCmp !== 0) return aliranCmp;
+        const kelasCmp = normalizeKelasDisplay(a.kelas).localeCompare(
+          normalizeKelasDisplay(b.kelas),
+          'ms',
+          { numeric: true, sensitivity: 'base' }
+        );
+        if (kelasCmp !== 0) return kelasCmp;
+        return a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' });
+      }
+      if (sortBy === 'jawatan-desc') {
+        const skorDiff = (b.skorJawatan || 0) - (a.skorJawatan || 0);
+        if (skorDiff !== 0) return skorDiff;
+        return a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' });
+      }
+      if (sortBy === 'status-hadir' && selectedUnit !== 'Semua') {
+        const aAbs = absentKeySet.has(normalizeStudentIc(a.noIc || a.studentId).toLowerCase()) ? 0 : 1;
+        const bAbs = absentKeySet.has(normalizeStudentIc(b.noIc || b.studentId).toLowerCase()) ? 0 : 1;
+        if (aAbs !== bAbs) return aAbs - bAbs;
+      }
+      const nameCmp = a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' });
+      if (nameCmp !== 0) return nameCmp;
+      return a.unit.localeCompare(b.unit, 'ms', { sensitivity: 'base' });
+    });
+  }, [unitMembers, aliranFilter, kelasFilter, searchQuery, sortBy, selectedUnit, absentKeySet]);
 
   const uniqueUnitStudentsCount = useMemo(() => {
     const ids = new Set<string>();
@@ -241,7 +361,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const filteredAbsentCount = useMemo(() => {
     if (selectedUnit === 'Semua') return 0;
     return visibleMembers.filter((m) =>
-      absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+      absentKeySet.has(normalizeStudentIc(m.noIc || m.studentId).toLowerCase())
     ).length;
   }, [visibleMembers, absentKeySet, selectedUnit]);
 
@@ -272,7 +392,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
       const absent =
         selectedUnit !== 'Semua'
           ? list.filter((m) =>
-              absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+              absentKeySet.has(normalizeStudentIc(m.noIc || m.studentId).toLowerCase())
             ).length
           : 0;
       const hadir = Math.max(0, total - absent);
@@ -280,16 +400,24 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     });
   }, [unitMembers, absentKeySet, selectedUnit]);
 
-  // Sync existing attendance log whenever unit or week changes
+  // Clear status banners only when user switches unit or week (NOT when onRefresh updates kehadiran)
+  useEffect(() => {
+    setAttMessage('');
+    setAttError('');
+  }, [selectedUnit, selectedWeek]);
+
+  // Sync existing attendance log whenever unit, week, or saved logs update
   useEffect(() => {
     if (selectedUnit === 'Semua') {
       setAbsentIds([]);
-      setAttMessage('');
       return;
     }
     const targetUnitKey = normalizeUnitKey(selectedUnit);
+    const targetWeekKey = selectedWeek.trim().toLowerCase();
     const existing = kehadiran.find(
-      (k) => normalizeUnitKey(k.unit) === targetUnitKey && k.week === selectedWeek
+      (k) =>
+        normalizeUnitKey(k.unit) === targetUnitKey &&
+        String(k.week || '').trim().toLowerCase() === targetWeekKey
     );
     if (existing) {
       setAbsentIds(existing.absentIds || []);
@@ -297,12 +425,12 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     } else {
       setAbsentIds([]);
     }
-    setAttMessage('');
   }, [selectedUnit, selectedWeek, kehadiran]);
 
   function toggleAbsent(id: string) {
     if (selectedUnit === 'Semua') return;
     const norm = normalizeStudentIc(id).toLowerCase();
+    if (!norm) return;
     setAbsentIds((prev) =>
       prev.some((item) => normalizeStudentIc(item).toLowerCase() === norm)
         ? prev.filter((item) => normalizeStudentIc(item).toLowerCase() !== norm)
@@ -314,7 +442,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const totalAbsent =
     selectedUnit !== 'Semua'
       ? unitMembers.filter((m) =>
-          absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+          absentKeySet.has(normalizeStudentIc(m.noIc || m.studentId).toLowerCase())
         ).length
       : 0;
   const totalHadir = Math.max(0, totalAhli - totalAbsent);
@@ -323,9 +451,10 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     if (selectedUnit === 'Semua' || totalAhli === 0) return;
     setSavingAtt(true);
     setAttMessage('');
+    setAttError('');
     try {
       const absentMembers = unitMembers.filter((m) =>
-        absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase())
+        absentKeySet.has(normalizeStudentIc(m.noIc || m.studentId).toLowerCase())
       );
       await postEkokuAction('SAVE_ATTENDANCE', {
         unit: selectedUnit,
@@ -338,12 +467,12 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
       });
       await onRefresh();
       setAttMessage(
-        `Rekod kehadiran ${selectedUnit} (${selectedWeek}) disimpan: ${totalHadir}/${totalAhli} hadir (${streamStats
+        `Rekod kehadiran ${selectedUnit} (${selectedWeek}) berjaya disimpan: ${totalHadir}/${totalAhli} hadir (${streamStats
           .map((s) => `${s.stream}: ${s.hadir}/${s.total}`)
           .join(', ')}).`
       );
     } catch (err) {
-      setAttMessage(err instanceof Error ? err.message : 'Gagal menyimpan kehadiran.');
+      setAttError(err instanceof Error ? err.message : 'Gagal menyimpan kehadiran.');
     } finally {
       setSavingAtt(false);
     }
@@ -614,10 +743,26 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
             })}
           </div>
 
+          {selectedUnit === 'Semua' && unitMembers.length > 0 && (
+            <div className="p-3.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900 flex items-center gap-2 no-print">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Untuk menanda murid tidak hadir dan menyimpan rekod kehadiran mingguan, sila pilih satu <strong>Sub Unit</strong> di ruangan atas terlebih dahulu.
+              </span>
+            </div>
+          )}
+
           {attMessage && (
             <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2 no-print">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{attMessage}</span>
+            </div>
+          )}
+
+          {attError && (
+            <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-center gap-2 no-print">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{attError}</span>
             </div>
           )}
 
@@ -724,6 +869,25 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                   ))}
                 </select>
 
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as AttendanceSortOption)}
+                    aria-label="Susun senarai murid"
+                    className="text-xs font-medium text-slate-700 bg-transparent focus:outline-none cursor-pointer"
+                  >
+                    <option value="nama-asc">Susun: Nama (A - Z)</option>
+                    <option value="nama-desc">Susun: Nama (Z - A)</option>
+                    <option value="kelas-asc">Susun: Kelas (A - Z)</option>
+                    <option value="aliran-asc">Susun: Aliran &amp; Kelas</option>
+                    <option value="jawatan-desc">Susun: Jawatan (Tertinggi)</option>
+                    {selectedUnit !== 'Semua' && (
+                      <option value="status-hadir">Susun: Tidak Hadir Dahulu</option>
+                    )}
+                  </select>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => window.print()}
@@ -798,14 +962,15 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
             ) : (
               <div className="divide-y divide-slate-100">
                 {visibleMembers.map((m, idx) => {
+                  const memberKeyId = m.noIc || m.studentId;
                   const isAbsent =
                     selectedUnit !== 'Semua' &&
-                    absentKeySet.has(normalizeStudentIc(m.studentId).toLowerCase());
+                    absentKeySet.has(normalizeStudentIc(memberKeyId).toLowerCase());
                   return (
                     <button
                       key={`${m.studentId}-${m.unit}`}
                       type="button"
-                      onClick={() => toggleAbsent(m.studentId)}
+                      onClick={() => toggleAbsent(memberKeyId)}
                       className={`w-full text-left px-6 py-3.5 flex items-center justify-between gap-4 transition-colors ${
                         selectedUnit === 'Semua'
                           ? 'cursor-default hover:bg-slate-50/70'
@@ -860,6 +1025,29 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                     </button>
                   );
                 })}
+              </div>
+            )}
+
+            {selectedUnit !== 'Semua' && visibleMembers.length > 0 && (
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
+                <span className="text-xs text-slate-600 font-mono-tabular">
+                  Rumusan {selectedUnit} ({selectedWeek}):{' '}
+                  <strong className="text-slate-900">
+                    {totalHadir} / {totalAhli} Hadir
+                  </strong>
+                  {totalAbsent > 0 && (
+                    <span className="text-red-700 ml-2">({totalAbsent} Tidak Hadir)</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  disabled={savingAtt || totalAhli === 0}
+                  onClick={handleSaveAttendance}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingAtt ? 'Menyimpan...' : 'Simpan Kehadiran'}</span>
+                </button>
               </div>
             )}
           </div>
@@ -1012,6 +1200,22 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as AttendanceSortOption)}
+                    aria-label="Susun senarai ahli"
+                    className="text-xs font-medium text-slate-700 bg-transparent focus:outline-none cursor-pointer"
+                  >
+                    <option value="nama-asc">Susun: Nama (A - Z)</option>
+                    <option value="nama-desc">Susun: Nama (Z - A)</option>
+                    <option value="kelas-asc">Susun: Kelas (A - Z)</option>
+                    <option value="aliran-asc">Susun: Aliran &amp; Kelas</option>
+                    <option value="jawatan-desc">Susun: Jawatan (Tertinggi)</option>
+                  </select>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => window.print()}

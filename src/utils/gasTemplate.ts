@@ -314,16 +314,243 @@ function jsonOut_(obj) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
+function dedupeUnitsList_(rawUnits) {
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < rawUnits.length; i++) {
+    var u = rawUnits[i] || {};
+    var name = String(u.name || '').trim().replace(/\\s+/g, ' ');
+    var type = normalizeKategoriGas_(u.type) || 'Kelab & Persatuan';
+    if (!name) continue;
+    var k = normalizeUnitKeyGas_(name);
+    if (seen[k] === undefined) {
+      seen[k] = out.length;
+      out.push({ name: name, type: type });
+    } else {
+      out[seen[k]] = { name: name, type: type };
+    }
+  }
+  return out;
+}
+
+function dedupeAhliRows_(rawRows) {
+  var expanded = [];
+  var idAliasMap = {};
+  for (var ai = 0; ai < rawRows.length; ai++) {
+    var a = rawRows[ai] || {};
+    var sNoIc = cleanIdOrIcGas_(pickField_(a, ['noIc', 'ic', 'nokp', 'nokadpengenalan', 'kadpengenalan', 'mykid', 'nomykid']));
+    var rawSid = cleanIdOrIcGas_(pickField_(a, ['studentId', 'idMurid', 'noApdm', 'apdm', 'id']));
+    var sId = sNoIc || rawSid;
+    var resolvedIc = sNoIc || rawSid;
+    if (rawSid && sId && rawSid.toLowerCase() !== sId.toLowerCase()) {
+      idAliasMap[rawSid.toLowerCase()] = sId;
+    }
+    var sName = pickField_(a, ['name', 'namaMurid', 'namaPenuh', 'nama']).replace(/\\s+/g, ' ');
+    var sKelas = pickField_(a, ['kelas', 'class', 'namakelas']);
+    var sTahun = normalizeTahunGas_(pickField_(a, ['tahun', 'aliran', 'darjah', 'tingkatan']), sKelas);
+    var sJantina = pickField_(a, ['jantina', 'gender']);
+    var singleUnit = pickField_(a, ['unit', 'unitKokurikulum', 'namaUnit', 'subunit']).replace(/\\s+/g, ' ');
+    var rawSkor = Number(pickField_(a, ['skorJawatan', 'skor']) || a.skorJawatan || 2);
+    if (singleUnit) {
+      expanded.push({
+        studentId: sId,
+        noIc: resolvedIc,
+        name: sName,
+        tahun: sTahun,
+        kelas: sKelas,
+        kategori: normalizeKategoriGas_(pickField_(a, ['kategori', 'kategoriUnit', 'unitUtama', 'jenis'])) || '',
+        unit: singleUnit,
+        jawatan: pickField_(a, ['jawatan', 'jawatanUnit']) || 'Ahli Biasa',
+        skorJawatan: isFinite(rawSkor) ? rawSkor : 2,
+        jantina: sJantina || ''
+      });
+    } else {
+      var pairs = [
+        { cat: 'Unit Beruniform', uKeys: ['unitBeruniform', 'beruniform', 'badanBeruniform', 'pbb'], jKeys: ['jawatanBeruniform', 'jawatanPbb'] },
+        { cat: 'Kelab & Persatuan', uKeys: ['kelabPersatuan', 'kelabDanPersatuan', 'kelab', 'persatuan'], jKeys: ['jawatanKelab', 'jawatanPersatuan'] },
+        { cat: 'Sukan & Permainan', uKeys: ['sukanPermainan', 'sukanDanPermainan', 'sukan', 'permainan'], jKeys: ['jawatanSukan', 'jawatanPermainan'] },
+        { cat: 'Rumah Sukan', uKeys: ['rumahSukan', 'rumah'], jKeys: ['jawatanRumahSukan', 'jawatanRumah'] }
+      ];
+      for (var pi = 0; pi < pairs.length; pi++) {
+        var uVal = pickField_(a, pairs[pi].uKeys).replace(/\\s+/g, ' ');
+        if (uVal) {
+          expanded.push({
+            studentId: sId,
+            noIc: resolvedIc,
+            name: sName,
+            tahun: sTahun,
+            kelas: sKelas,
+            kategori: pairs[pi].cat,
+            unit: uVal,
+            jawatan: pickField_(a, pairs[pi].jKeys) || 'Ahli Biasa',
+            skorJawatan: isFinite(rawSkor) ? rawSkor : 2,
+            jantina: sJantina || ''
+          });
+        }
+      }
+    }
+  }
+
+  // Recover leading zeroes dropped by spreadsheet numeric cells (11 digits -> '0' + 11 digits)
+  var zeroPrefixedTwelve = {};
+  for (var zi = 0; zi < expanded.length; zi++) {
+    var zCand = expanded[zi].noIc || expanded[zi].studentId;
+    if (/^0\\d{11}$/.test(zCand)) {
+      zeroPrefixedTwelve[zCand] = true;
+    }
+  }
+
+  // Also map synthetic M... IDs to real ICs when matching same student + unit
+  var realIdBySignature = {};
+  for (var si = 0; si < expanded.length; si++) {
+    var sRec = expanded[si];
+    var candId = sRec.noIc || sRec.studentId;
+    if (/^\\d{11}$/.test(candId) && zeroPrefixedTwelve['0' + candId]) {
+      idAliasMap[candId.toLowerCase()] = '0' + candId;
+      candId = '0' + candId;
+      sRec.studentId = candId;
+      sRec.noIc = candId;
+    }
+    if (candId && !/^M[0-9A-Z]{6,8}$/i.test(candId) && sRec.name && sRec.unit) {
+      var sig = sRec.name.toLowerCase() + '|' + sRec.tahun.toLowerCase() + '|' + sRec.kelas.toLowerCase() + '|' + normalizeUnitKeyGas_(sRec.unit);
+      realIdBySignature[sig] = candId;
+    }
+  }
+
+  var deduped = [];
+  var seenMap = {};
+  for (var di = 0; di < expanded.length; di++) {
+    var item = expanded[di];
+    var curId = item.noIc || item.studentId;
+    if (curId && /^M[0-9A-Z]{6,8}$/i.test(curId) && item.name && item.unit) {
+      var dSig = item.name.toLowerCase() + '|' + item.tahun.toLowerCase() + '|' + item.kelas.toLowerCase() + '|' + normalizeUnitKeyGas_(item.unit);
+      if (realIdBySignature[dSig]) {
+        idAliasMap[curId.toLowerCase()] = realIdBySignature[dSig];
+        curId = realIdBySignature[dSig];
+      }
+    }
+    if (!curId && !item.name) continue;
+    var fallbackSig = !curId && item.name
+      ? 'nonic_' + item.name.toLowerCase() + '_' + item.tahun.toLowerCase() + '_' + item.kelas.toLowerCase()
+      : '';
+    var finalId = curId || fallbackSig;
+    var uKey = normalizeUnitKeyGas_(item.unit);
+    if (!uKey) continue;
+
+    var dedupeKey = finalId.toLowerCase() + '||' + uKey;
+    var cleanRow = {
+      studentId: finalId,
+      noIc: curId || '',
+      name: item.name,
+      tahun: item.tahun,
+      kelas: item.kelas,
+      unit: item.unit,
+      jawatan: item.jawatan || 'Ahli Biasa',
+      skorJawatan: Number(item.skorJawatan || 2),
+      jantina: item.jantina || '',
+      kategori: item.kategori || ''
+    };
+    if (seenMap[dedupeKey] !== undefined) {
+      var prev = deduped[seenMap[dedupeKey]];
+      deduped[seenMap[dedupeKey]] = {
+        studentId: cleanRow.studentId || prev.studentId,
+        noIc: cleanRow.noIc || prev.noIc,
+        name: cleanRow.name || prev.name,
+        tahun: cleanRow.tahun || prev.tahun,
+        kelas: cleanRow.kelas || prev.kelas,
+        unit: cleanRow.unit || prev.unit,
+        jawatan: cleanRow.jawatan && cleanRow.jawatan !== 'Ahli Biasa' ? cleanRow.jawatan : (prev.jawatan || cleanRow.jawatan),
+        skorJawatan: Math.max(Number(cleanRow.skorJawatan || 2), Number(prev.skorJawatan || 2)),
+        jantina: cleanRow.jantina || prev.jantina,
+        kategori: cleanRow.kategori || prev.kategori
+      };
+    } else {
+      seenMap[dedupeKey] = deduped.length;
+      deduped.push(cleanRow);
+    }
+  }
+  return { rows: deduped, idAliasMap: idAliasMap, expandedCount: expanded.length };
+}
+
+function dedupeKehadiranRows_(rawRows, idAliasMap) {
+  var zeroPrefixed = {};
+  var keys = Object.keys(idAliasMap || {});
+  for (var ki = 0; ki < keys.length; ki++) {
+    var v = idAliasMap[keys[ki]];
+    if (/^0\\d{11}$/.test(v)) zeroPrefixed[v] = true;
+  }
+  var seen = {};
+  var out = [];
+  for (var i = 0; i < rawRows.length; i++) {
+    var k = rawRows[i] || {};
+    var uName = pickField_(k, ['unit', 'namaUnit', 'unitKokurikulum']).replace(/\\s+/g, ' ');
+    var wk = pickField_(k, ['week', 'minggu']);
+    if (!uName || !wk) continue;
+    var rawAbsent = pickField_(k, ['absentIds', 'tidakHadirIds']);
+    var ids = String(rawAbsent || '').split(',').map(function (x) {
+      var norm = cleanIdOrIcGas_(x);
+      if (/^\\d{11}$/.test(norm) && zeroPrefixed['0' + norm]) norm = '0' + norm;
+      return (idAliasMap && idAliasMap[norm.toLowerCase()]) || norm;
+    }).filter(Boolean);
+    var rec = {
+      unit: uName,
+      week: wk,
+      date: pickField_(k, ['date', 'tarikh']),
+      totalAhli: Number(pickField_(k, ['totalAhli', 'jumlahAhli']) || k.totalAhli || 0),
+      totalHadir: Number(pickField_(k, ['totalHadir', 'jumlahHadir']) || k.totalHadir || 0),
+      absentIds: ids,
+      absentNames: pickField_(k, ['absentNames', 'muridTidakHadir'])
+    };
+    var dKey = normalizeUnitKeyGas_(uName) + '||' + wk.toLowerCase();
+    if (seen[dKey] !== undefined) {
+      out[seen[dKey]] = rec;
+    } else {
+      seen[dKey] = out.length;
+      out.push(rec);
+    }
+  }
+  return out;
+}
+
+function writeCleanAhliSheet_(ss, ahliRows) {
+  var mSheet = ss.getSheetByName('Ahli_Jawatan');
+  var mHeaders = getSheetHeaders_(mSheet, DB_CONFIG.SHEETS.Ahli_Jawatan);
+  if (mSheet.getLastRow() > 1) {
+    mSheet.getRange(2, 1, mSheet.getLastRow() - 1, Math.max(mHeaders.length, mSheet.getLastColumn())).clearContent();
+  }
+  if (ahliRows.length > 0) {
+    var sidCol = mHeaders.indexOf('studentId') + 1;
+    var icCol = mHeaders.indexOf('noIc') + 1;
+    if (sidCol > 0) mSheet.getRange(2, sidCol, ahliRows.length, 1).setNumberFormat('@');
+    if (icCol > 0) mSheet.getRange(2, icCol, ahliRows.length, 1).setNumberFormat('@');
+    var mMatrix = ahliRows.map(function (obj) {
+      return writeRowByHeaders_(mHeaders, {
+        studentId: obj.studentId,
+        noIc: obj.noIc || obj.studentId,
+        name: obj.name,
+        tahun: obj.tahun,
+        kelas: obj.kelas,
+        unit: obj.unit,
+        jawatan: obj.jawatan,
+        skorJawatan: obj.skorJawatan,
+        jantina: obj.jantina || '',
+        kategori: obj.kategori || ''
+      });
+    });
+    mSheet.getRange(2, 1, mMatrix.length, mHeaders.length).setValues(mMatrix);
+  }
+}
+
 function doGet() {
   try {
     var ss = getOrCreateSpreadsheet_();
 
-    var units = readSheetRows_(ss, 'Unit_Kokurikulum').map(function (u) {
+    var units = dedupeUnitsList_(readSheetRows_(ss, 'Unit_Kokurikulum').map(function (u) {
       return {
         name: pickField_(u, ['name', 'namaUnit', 'unit']),
         type: normalizeKategoriGas_(pickField_(u, ['type', 'kategori', 'kategoriUnit', 'jenis'])) || 'Kelab & Persatuan'
       };
-    }).filter(function (u) { return Boolean(u.name); });
+    }));
 
     var rawReports = readSheetRows_(ss, 'Laporan_OPR').map(function (r) {
       return {
@@ -383,63 +610,22 @@ function doGet() {
       };
     });
 
-    var rawAhli = readSheetRows_(ss, 'Ahli_Jawatan');
-    var ahli = [];
-    var idAliasMap = {};
-    for (var ai = 0; ai < rawAhli.length; ai++) {
-      var a = rawAhli[ai];
-      var sNoIc = cleanIdOrIcGas_(pickField_(a, ['noIc', 'ic', 'nokp', 'nokadpengenalan', 'mykid']));
-      var rawSid = cleanIdOrIcGas_(pickField_(a, ['studentId', 'idMurid', 'noApdm', 'apdm', 'id']));
-      var sId = sNoIc || rawSid;
-      var resolvedIc = sNoIc || rawSid;
-      if (rawSid && sId && rawSid.toLowerCase() !== sId.toLowerCase()) {
-        idAliasMap[rawSid.toLowerCase()] = sId;
-      }
-      var sName = pickField_(a, ['name', 'namaMurid', 'namaPenuh', 'nama']);
-      var sKelas = pickField_(a, ['kelas', 'class']);
-      var sTahun = normalizeTahunGas_(pickField_(a, ['tahun', 'aliran', 'darjah', 'tingkatan']), sKelas);
-      var sJantina = pickField_(a, ['jantina', 'gender']);
-      var singleUnit = pickField_(a, ['unit', 'unitKokurikulum', 'namaUnit']).replace(/\\s+/g, ' ');
-      if (singleUnit) {
-        ahli.push({
-          studentId: sId,
-          noIc: resolvedIc || undefined,
-          name: sName,
-          tahun: sTahun,
-          kelas: sKelas,
-          kategori: normalizeKategoriGas_(pickField_(a, ['kategori', 'kategoriUnit', 'unitUtama', 'jenis'])) || undefined,
-          unit: singleUnit,
-          jawatan: pickField_(a, ['jawatan', 'jawatanUnit']) || 'Ahli Biasa',
-          skorJawatan: Number(a.skorJawatan || 2),
-          jantina: sJantina || undefined
-        });
-      } else {
-        // Support wide 4-unit rows pasted directly inside Ahli_Jawatan Google Sheet
-        var pairs = [
-          { cat: 'Unit Beruniform', uKeys: ['unitBeruniform', 'beruniform', 'badanBeruniform', 'pbb'], jKeys: ['jawatanBeruniform', 'jawatanPbb'] },
-          { cat: 'Kelab & Persatuan', uKeys: ['kelabPersatuan', 'kelabDanPersatuan', 'kelab', 'persatuan'], jKeys: ['jawatanKelab', 'jawatanPersatuan'] },
-          { cat: 'Sukan & Permainan', uKeys: ['sukanPermainan', 'sukanDanPermainan', 'sukan', 'permainan'], jKeys: ['jawatanSukan', 'jawatanPermainan'] },
-          { cat: 'Rumah Sukan', uKeys: ['rumahSukan', 'rumah'], jKeys: ['jawatanRumahSukan', 'jawatanRumah'] }
-        ];
-        for (var pi = 0; pi < pairs.length; pi++) {
-          var uVal = pickField_(a, pairs[pi].uKeys).replace(/\\s+/g, ' ');
-          if (uVal) {
-            ahli.push({
-              studentId: sId,
-              noIc: resolvedIc || undefined,
-              name: sName,
-              tahun: sTahun,
-              kelas: sKelas,
-              kategori: pairs[pi].cat,
-              unit: uVal,
-              jawatan: pickField_(a, pairs[pi].jKeys) || 'Ahli Biasa',
-              skorJawatan: Number(a.skorJawatan || 2),
-              jantina: sJantina || undefined
-            });
-          }
-        }
-      }
-    }
+    var ahliResult = dedupeAhliRows_(readSheetRows_(ss, 'Ahli_Jawatan'));
+    var idAliasMap = ahliResult.idAliasMap;
+    var ahli = ahliResult.rows.map(function (row) {
+      return {
+        studentId: row.studentId,
+        noIc: row.noIc || undefined,
+        name: row.name,
+        tahun: row.tahun,
+        kelas: row.kelas,
+        kategori: row.kategori || undefined,
+        unit: row.unit,
+        jawatan: row.jawatan,
+        skorJawatan: row.skorJawatan,
+        jantina: row.jantina || undefined
+      };
+    });
 
     var unitSeen = {};
     for (var ui = 0; ui < units.length; ui++) {
@@ -453,21 +639,7 @@ function doGet() {
       }
     }
 
-    var kehadiran = readSheetRows_(ss, 'Rekod_Kehadiran').map(function (k) {
-      var ids = String(k.absentIds || '').split(',').map(function (x) {
-        var norm = cleanIdOrIcGas_(x);
-        return idAliasMap[norm.toLowerCase()] || norm;
-      }).filter(Boolean);
-      return {
-        unit: String(k.unit || ''),
-        week: String(k.week || ''),
-        date: String(k.date || ''),
-        totalAhli: Number(k.totalAhli || 0),
-        totalHadir: Number(k.totalHadir || 0),
-        absentIds: ids,
-        absentNames: String(k.absentNames || '')
-      };
-    });
+    var kehadiran = dedupeKehadiranRows_(readSheetRows_(ss, 'Rekod_Kehadiran'), idAliasMap);
 
     var profilRows = readSheetRows_(ss, 'Profil_Sekolah');
     var pRow0 = profilRows.length > 0 ? profilRows[0] : null;
@@ -730,25 +902,35 @@ function doPost(e) {
     }
 
     if (action === 'SAVE_MEMBER' || action === 'SAVE_MEMBERS_BATCH') {
-      var mSheet = ss.getSheetByName('Ahli_Jawatan');
-      var mHeaders = getSheetHeaders_(mSheet, DB_CONFIG.SHEETS.Ahli_Jawatan);
       var incoming = action === 'SAVE_MEMBERS_BATCH' ? (Array.isArray(data) ? data : []) : [data];
-      var mRows = readSheetRows_(ss, 'Ahli_Jawatan');
-      var existingIdxMap = {};
-      for (var ex = 0; ex < mRows.length; ex++) {
-        var exIc = cleanIdOrIcGas_(mRows[ex].noIc);
-        var exSid = cleanIdOrIcGas_(mRows[ex].studentId);
-        var exResolved = exIc || exSid;
-        var exUnit = normalizeUnitKeyGas_(mRows[ex].unit);
-        if (exResolved && exUnit) {
-          mRows[ex].studentId = exResolved;
-          mRows[ex].noIc = exResolved;
-          existingIdxMap[exResolved.toLowerCase() + '||' + exUnit] = ex;
-          if (exSid && exSid.toLowerCase() !== exResolved.toLowerCase()) {
-            existingIdxMap[exSid.toLowerCase() + '||' + exUnit] = ex;
-          }
+      var baseDedupe = dedupeAhliRows_(readSheetRows_(ss, 'Ahli_Jawatan'));
+      var mRows = baseDedupe.rows;
+
+      var zeroPrefixed = {};
+      for (var zi = 0; zi < mRows.length; zi++) {
+        if (/^0\\d{11}$/.test(mRows[zi].noIc || mRows[zi].studentId)) {
+          zeroPrefixed[mRows[zi].noIc || mRows[zi].studentId] = true;
         }
       }
+      for (var zj = 0; zj < incoming.length; zj++) {
+        var zIn = cleanIdOrIcGas_((incoming[zj] && incoming[zj].noIc) || (incoming[zj] && incoming[zj].studentId));
+        if (/^0\\d{11}$/.test(zIn)) zeroPrefixed[zIn] = true;
+      }
+
+      var existingIdxMap = {};
+      for (var ex = 0; ex < mRows.length; ex++) {
+        var exId = cleanIdOrIcGas_(mRows[ex].noIc || mRows[ex].studentId);
+        if (/^\\d{11}$/.test(exId) && zeroPrefixed['0' + exId]) {
+          exId = '0' + exId;
+          mRows[ex].studentId = exId;
+          mRows[ex].noIc = exId;
+        }
+        var exUnit = normalizeUnitKeyGas_(mRows[ex].unit);
+        if (exId && exUnit) {
+          existingIdxMap[exId.toLowerCase() + '||' + exUnit] = ex;
+        }
+      }
+
       var discoveredUnits = [];
       for (var mi = 0; mi < incoming.length; mi++) {
         var item = incoming[mi];
@@ -756,6 +938,9 @@ function doPost(e) {
         var itemNoIc = cleanIdOrIcGas_(item.noIc);
         var itemSid = cleanIdOrIcGas_(item.studentId);
         var cleanId = itemNoIc || itemSid;
+        if (/^\\d{11}$/.test(cleanId) && zeroPrefixed['0' + cleanId]) {
+          cleanId = '0' + cleanId;
+        }
         if (!cleanId) continue;
         var cleanUnit = String(item.unit).trim().replace(/\\s+/g, ' ');
         var unitKey = normalizeUnitKeyGas_(cleanUnit);
@@ -773,7 +958,7 @@ function doPost(e) {
         var nextRec = {
           studentId: cleanId,
           noIc: cleanId,
-          name: String(item.name).trim(),
+          name: String(item.name).trim().replace(/\\s+/g, ' '),
           tahun: normalizeTahunGas_(item.tahun, cleanKelas),
           kelas: cleanKelas,
           unit: cleanUnit,
@@ -792,27 +977,18 @@ function doPost(e) {
           discoveredUnits.push({ name: nextRec.unit, type: nextRec.kategori });
         }
       }
-      if (mSheet.getLastRow() > 1) {
-        mSheet.getRange(2, 1, mSheet.getLastRow() - 1, Math.max(mHeaders.length, mSheet.getLastColumn())).clearContent();
-      }
-      if (mRows.length > 0) {
-        var sidCol = mHeaders.indexOf('studentId') + 1;
-        var icCol = mHeaders.indexOf('noIc') + 1;
-        if (sidCol > 0) mSheet.getRange(2, sidCol, mRows.length, 1).setNumberFormat('@');
-        if (icCol > 0) mSheet.getRange(2, icCol, mRows.length, 1).setNumberFormat('@');
-        var mMatrix = mRows.map(function (obj) { return writeRowByHeaders_(mHeaders, obj); });
-        mSheet.getRange(2, 1, mMatrix.length, mHeaders.length).setValues(mMatrix);
-      }
+
+      var finalClean = dedupeAhliRows_(mRows).rows;
+      writeCleanAhliSheet_(ss, finalClean);
       upsertUnitsInSheet_(ss, discoveredUnits);
       return jsonOut_({ status: 'success', message: 'Maklumat ahli & jawatan disimpan ke Google Sheets!' });
     }
 
     if (action === 'DELETE_STUDENT' || action === 'DELETE_MEMBER') {
-      var dSheet = ss.getSheetByName('Ahli_Jawatan');
-      var dHeaders = getSheetHeaders_(dSheet, DB_CONFIG.SHEETS.Ahli_Jawatan);
       var targetId = cleanIdOrIcGas_(data.studentId).toLowerCase();
       var targetUnit = action === 'DELETE_MEMBER' ? normalizeUnitKeyGas_(data.unit) : '';
-      var remaining = readSheetRows_(ss, 'Ahli_Jawatan').filter(function (a) {
+      var currentClean = dedupeAhliRows_(readSheetRows_(ss, 'Ahli_Jawatan')).rows;
+      var remaining = currentClean.filter(function (a) {
         var rowId = cleanIdOrIcGas_(a.studentId).toLowerCase();
         var rowIc = cleanIdOrIcGas_(a.noIc).toLowerCase();
         var matchStudent = rowId === targetId || (rowIc && rowIc === targetId);
@@ -821,43 +997,167 @@ function doPost(e) {
         }
         return !matchStudent;
       });
-      if (dSheet.getLastRow() > 1) {
-        dSheet.getRange(2, 1, dSheet.getLastRow() - 1, Math.max(dHeaders.length, dSheet.getLastColumn())).clearContent();
-      }
-      if (remaining.length > 0) {
-        var dSidCol = dHeaders.indexOf('studentId') + 1;
-        var dIcCol = dHeaders.indexOf('noIc') + 1;
-        if (dSidCol > 0) dSheet.getRange(2, dSidCol, remaining.length, 1).setNumberFormat('@');
-        if (dIcCol > 0) dSheet.getRange(2, dIcCol, remaining.length, 1).setNumberFormat('@');
-        var dMatrix = remaining.map(function (obj) { return writeRowByHeaders_(dHeaders, obj); });
-        dSheet.getRange(2, 1, dMatrix.length, dHeaders.length).setValues(dMatrix);
-      }
+      writeCleanAhliSheet_(ss, remaining);
       return jsonOut_({ status: 'success', message: 'Rekod berjaya dipadam.' });
     }
 
     if (action === 'SAVE_ATTENDANCE') {
       var kSheet = ss.getSheetByName('Rekod_Kehadiran');
-      var kRows = readSheetRows_(ss, 'Rekod_Kehadiran');
-      var kIdx = -1;
-      for (var ki = 0; ki < kRows.length; ki++) {
-        if (kRows[ki].unit === data.unit && kRows[ki].week === data.week) { kIdx = ki; break; }
-      }
-      var kObj = {
-        unit: String(data.unit || ''),
-        week: String(data.week || ''),
+      var kHeaders = getSheetHeaders_(kSheet, DB_CONFIG.SHEETS.Rekod_Kehadiran);
+      var ahliMap = dedupeAhliRows_(readSheetRows_(ss, 'Ahli_Jawatan')).idAliasMap;
+      var kList = dedupeKehadiranRows_(readSheetRows_(ss, 'Rekod_Kehadiran'), ahliMap);
+      var targetUnit = String(data.unit || '').trim().replace(/\\s+/g, ' ');
+      var targetWeek = String(data.week || '').trim();
+      var targetUnitKey = normalizeUnitKeyGas_(targetUnit);
+      var targetWeekKey = targetWeek.toLowerCase();
+
+      var absIdsArr = Array.isArray(data.absentIds)
+        ? data.absentIds.map(function (x) { return cleanIdOrIcGas_(x); }).filter(Boolean)
+        : String(data.absentIds || '').split(',').map(function (x) { return cleanIdOrIcGas_(x); }).filter(Boolean);
+      var absNamesStr = Array.isArray(data.absentNames)
+        ? data.absentNames.join(', ')
+        : String(data.absentNames || '');
+
+      var kRec = {
+        unit: targetUnit,
+        week: targetWeek,
         date: String(data.date || ''),
         totalAhli: Number(data.totalAhli || 0),
         totalHadir: Number(data.totalHadir || 0),
-        absentIds: Array.isArray(data.absentIds) ? data.absentIds.join(', ') : String(data.absentIds || ''),
-        absentNames: Array.isArray(data.absentNames) ? data.absentNames.join(', ') : String(data.absentNames || '')
+        absentIds: absIdsArr.join(', '),
+        absentNames: absNamesStr
       };
-      var kRow = writeRowByHeaders_(DB_CONFIG.SHEETS.Rekod_Kehadiran, kObj);
-      if (kIdx !== -1) {
-        kSheet.getRange(kIdx + 2, 1, 1, kRow.length).setValues([kRow]);
-      } else {
-        kSheet.appendRow(kRow);
+
+      var updatedList = [];
+      var replaced = false;
+      for (var ki = 0; ki < kList.length; ki++) {
+        var itemK = kList[ki];
+        var itemObj = {
+          unit: itemK.unit,
+          week: itemK.week,
+          date: itemK.date,
+          totalAhli: itemK.totalAhli,
+          totalHadir: itemK.totalHadir,
+          absentIds: (itemK.absentIds || []).join(', '),
+          absentNames: itemK.absentNames || ''
+        };
+        if (normalizeUnitKeyGas_(itemK.unit) === targetUnitKey && String(itemK.week || '').trim().toLowerCase() === targetWeekKey) {
+          if (!replaced) {
+            updatedList.push(kRec);
+            replaced = true;
+          }
+        } else {
+          updatedList.push(itemObj);
+        }
+      }
+      if (!replaced) {
+        updatedList.push(kRec);
+      }
+
+      if (kSheet.getLastRow() > 1) {
+        kSheet.getRange(2, 1, kSheet.getLastRow() - 1, Math.max(kHeaders.length, kSheet.getLastColumn())).clearContent();
+      }
+      if (updatedList.length > 0) {
+        var absCol = kHeaders.indexOf('absentIds') + 1;
+        if (absCol > 0) kSheet.getRange(2, absCol, updatedList.length, 1).setNumberFormat('@');
+        var kMatrix = updatedList.map(function (obj) { return writeRowByHeaders_(kHeaders, obj); });
+        kSheet.getRange(2, 1, kMatrix.length, kHeaders.length).setValues(kMatrix);
       }
       return jsonOut_({ status: 'success', message: 'Rekod kehadiran disimpan!' });
+    }
+
+    if (action === 'SYNC_AND_CLEAN_DB') {
+      var rawAhliRows = readSheetRows_(ss, 'Ahli_Jawatan');
+      var syncAhliResult = dedupeAhliRows_(rawAhliRows);
+      var cleanAhli = syncAhliResult.rows;
+      var removedAhli = Math.max(0, syncAhliResult.expandedCount - cleanAhli.length);
+      writeCleanAhliSheet_(ss, cleanAhli);
+
+      var rawUnitRows = readSheetRows_(ss, 'Unit_Kokurikulum');
+      var parsedUnits = rawUnitRows.map(function (u) {
+        return {
+          name: pickField_(u, ['name', 'namaUnit', 'unit']),
+          type: normalizeKategoriGas_(pickField_(u, ['type', 'kategori', 'kategoriUnit', 'jenis'])) || 'Kelab & Persatuan'
+        };
+      });
+      var dedupedUnits = dedupeUnitsList_(parsedUnits);
+      var removedUnits = Math.max(0, rawUnitRows.length - dedupedUnits.length);
+      var uSheet = ss.getSheetByName('Unit_Kokurikulum');
+      var uHeaders = getSheetHeaders_(uSheet, DB_CONFIG.SHEETS.Unit_Kokurikulum);
+      if (uSheet.getLastRow() > 1) {
+        uSheet.getRange(2, 1, uSheet.getLastRow() - 1, Math.max(uHeaders.length, uSheet.getLastColumn())).clearContent();
+      }
+      if (dedupedUnits.length > 0) {
+        var uMatrix = dedupedUnits.map(function (obj) { return writeRowByHeaders_(uHeaders, obj); });
+        uSheet.getRange(2, 1, uMatrix.length, uHeaders.length).setValues(uMatrix);
+      }
+      var discoveredFromAhli = cleanAhli
+        .filter(function (a) { return a.unit && a.kategori; })
+        .map(function (a) { return { name: a.unit, type: a.kategori }; });
+      upsertUnitsInSheet_(ss, discoveredFromAhli);
+
+      var rawKehadiranRows = readSheetRows_(ss, 'Rekod_Kehadiran');
+      var cleanKehadiran = dedupeKehadiranRows_(rawKehadiranRows, syncAhliResult.idAliasMap);
+      var removedKehadiran = Math.max(0, rawKehadiranRows.length - cleanKehadiran.length);
+      var khSheet = ss.getSheetByName('Rekod_Kehadiran');
+      var khHeaders = getSheetHeaders_(khSheet, DB_CONFIG.SHEETS.Rekod_Kehadiran);
+      if (khSheet.getLastRow() > 1) {
+        khSheet.getRange(2, 1, khSheet.getLastRow() - 1, Math.max(khHeaders.length, khSheet.getLastColumn())).clearContent();
+      }
+      if (cleanKehadiran.length > 0) {
+        var khAbsCol = khHeaders.indexOf('absentIds') + 1;
+        if (khAbsCol > 0) khSheet.getRange(2, khAbsCol, cleanKehadiran.length, 1).setNumberFormat('@');
+        var khMatrix = cleanKehadiran.map(function (obj) {
+          return writeRowByHeaders_(khHeaders, {
+            unit: obj.unit,
+            week: obj.week,
+            date: obj.date,
+            totalAhli: obj.totalAhli,
+            totalHadir: obj.totalHadir,
+            absentIds: (obj.absentIds || []).join(', '),
+            absentNames: obj.absentNames || ''
+          });
+        });
+        khSheet.getRange(2, 1, khMatrix.length, khHeaders.length).setValues(khMatrix);
+      }
+
+      var finalUnitsCount = readSheetRows_(ss, 'Unit_Kokurikulum').length;
+      var totalRemoved = removedAhli + removedUnits + removedKehadiran;
+      return jsonOut_({
+        status: 'success',
+        removedDuplicates: totalRemoved,
+        totalAhli: cleanAhli.length,
+        totalUnits: finalUnitsCount,
+        message: 'Segerak & pembersihan Google Sheet selesai (' + totalRemoved + ' rekod duplikasi dibersihkan, ' + cleanAhli.length + ' penyertaan ahli aktif).'
+      });
+    }
+
+    if (action === 'CLEAR_ALL_DATA') {
+      var keepProfile = data.keepSchoolProfile !== false;
+      var clearTargets = [
+        'Unit_Kokurikulum',
+        'Laporan_OPR',
+        'Takwim_Koku',
+        'Silibus_Unit',
+        'Carta_Unit',
+        'Ahli_Jawatan',
+        'Rekod_Kehadiran'
+      ];
+      if (!keepProfile) {
+        clearTargets.push('Profil_Sekolah');
+      }
+      for (var ci2 = 0; ci2 < clearTargets.length; ci2++) {
+        var cSh = ss.getSheetByName(clearTargets[ci2]);
+        if (cSh && cSh.getLastRow() > 1) {
+          cSh.getRange(2, 1, cSh.getLastRow() - 1, Math.max(cSh.getLastColumn(), 1)).clearContent();
+        }
+      }
+      return jsonOut_({
+        status: 'success',
+        message: keepProfile
+          ? 'Semua data murid, unit, kehadiran, laporan OPR, takwim dan silibus telah dipadam. Profil sekolah dikekalkan.'
+          : 'Semua data dan profil sekolah telah dipadam sepenuhnya.'
+      });
     }
 
     if (action === 'SAVE_SCHOOL_PROFILE') {

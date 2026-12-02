@@ -125,9 +125,24 @@ function normalizeDbStudentIdsServer(db: DatabaseState): boolean {
   const dedupedAhli: DatabaseState['ahli'] = [];
   const rowMap = new Map<string, number>();
 
+  // Detect 12-digit ICs starting with '0' so 11-digit Excel/Sheet numbers merge cleanly
+  const zeroPrefixed12Map = new Map<string, string>();
   for (const a of db.ahli || []) {
-    const cleanIc = normalizeIcServer(a.noIc);
-    const cleanSid = normalizeIcServer(a.studentId);
+    const rawIc = normalizeIcServer(a.noIc) || normalizeIcServer(a.studentId);
+    if (/^0\d{11}$/.test(rawIc)) {
+      zeroPrefixed12Map.set(rawIc.slice(1), rawIc);
+    }
+  }
+
+  for (const a of db.ahli || []) {
+    let cleanIc = normalizeIcServer(a.noIc);
+    let cleanSid = normalizeIcServer(a.studentId);
+    if (/^\d{11}$/.test(cleanIc) && zeroPrefixed12Map.has(cleanIc)) {
+      cleanIc = zeroPrefixed12Map.get(cleanIc)!;
+    }
+    if (/^\d{11}$/.test(cleanSid) && zeroPrefixed12Map.has(cleanSid)) {
+      cleanSid = zeroPrefixed12Map.get(cleanSid)!;
+    }
     const resolvedId = cleanIc || cleanSid;
     if (!resolvedId) continue;
     if (cleanSid && cleanSid.toLowerCase() !== resolvedId.toLowerCase()) {
@@ -155,20 +170,58 @@ function normalizeDbStudentIdsServer(db: DatabaseState): boolean {
     }
   }
 
-  if (changed) {
+  if (changed || dedupedAhli.length !== (db.ahli || []).length) {
     db.ahli = dedupedAhli;
+    changed = true;
+  }
+
+  if (Array.isArray(db.units)) {
+    const unitMap = new Map<string, { name: string; type: string }>();
+    for (const u of db.units) {
+      const name = String(u.name || '').trim().replace(/\s+/g, ' ');
+      const type = String(u.type || '').trim();
+      if (!name || !VALID_KATEGORI_SET.has(type)) continue;
+      unitMap.set(normalizeUnitKeyServer(name), { name, type });
+    }
+    const nextUnits = Array.from(unitMap.values());
+    if (nextUnits.length !== db.units.length) {
+      db.units = nextUnits;
+      changed = true;
+    }
   }
 
   if (Array.isArray(db.kehadiran)) {
+    const attMap = new Map<string, DatabaseState['kehadiran'][number]>();
     for (const k of db.kehadiran) {
-      if (!Array.isArray(k.absentIds)) continue;
-      k.absentIds = k.absentIds.map((rawId) => {
-        const norm = normalizeIcServer(rawId);
-        const mapped = aliasMap.get(norm.toLowerCase());
-        const finalId = mapped || norm || String(rawId || '').trim();
-        if (finalId !== rawId) changed = true;
-        return finalId;
-      });
+      const cleanUnit = String(k.unit || '').trim().replace(/\s+/g, ' ');
+      const cleanWeek = String(k.week || '').trim();
+      const nextAbsent = Array.isArray(k.absentIds)
+        ? Array.from(
+            new Set(
+              k.absentIds
+                .map((rawId) => {
+                  let norm = normalizeIcServer(rawId);
+                  if (/^\d{11}$/.test(norm) && zeroPrefixed12Map.has(norm)) {
+                    norm = zeroPrefixed12Map.get(norm)!;
+                  }
+                  const mapped = aliasMap.get(norm.toLowerCase());
+                  const finalId = mapped || norm || String(rawId || '').trim();
+                  if (finalId !== rawId) changed = true;
+                  return finalId;
+                })
+                .filter(Boolean)
+            )
+          )
+        : [];
+      const key = `${normalizeUnitKeyServer(cleanUnit)}||${cleanWeek.toLowerCase()}`;
+      attMap.set(key, { ...k, unit: cleanUnit, week: cleanWeek, absentIds: nextAbsent });
+    }
+    const nextKehadiran = Array.from(attMap.values());
+    if (nextKehadiran.length !== db.kehadiran.length) {
+      db.kehadiran = nextKehadiran;
+      changed = true;
+    } else {
+      db.kehadiran = nextKehadiran;
     }
   }
 
@@ -710,14 +763,19 @@ async function startServer() {
       }
 
       if (action === 'SAVE_ATTENDANCE') {
-        const att = data;
+        const att = data || {};
+        const cleanUnit = String(att.unit || '').trim().replace(/\s+/g, ' ');
+        const cleanWeek = String(att.week || '').trim();
+        const targetUnitKey = normalizeUnitKeyServer(cleanUnit);
         const idx = db.kehadiran.findIndex(
-          (k) => k.unit === att.unit && k.week === att.week
+          (k) =>
+            normalizeUnitKeyServer(k.unit) === targetUnitKey &&
+            String(k.week || '').trim().toLowerCase() === cleanWeek.toLowerCase()
         );
         const record = {
-          unit: String(att.unit),
-          week: String(att.week),
-          date: String(att.date),
+          unit: cleanUnit,
+          week: cleanWeek,
+          date: String(att.date || ''),
           totalAhli: Number(att.totalAhli || 0),
           totalHadir: Number(att.totalHadir || 0),
           absentIds: Array.isArray(att.absentIds)
@@ -734,6 +792,54 @@ async function startServer() {
         }
         writeDb(db);
         res.json({ status: 'success', message: 'Rekod kehadiran disimpan secara efisien!' });
+        return;
+      }
+
+      if (action === 'SYNC_AND_CLEAN_DB') {
+        const beforeCount = (db.ahli || []).length;
+        normalizeDbStudentIdsServer(db);
+        for (const a of db.ahli || []) {
+          upsertUnitEntry(db, a.unit, a.kategori);
+        }
+        const afterCount = (db.ahli || []).length;
+        const removedDuplicates = Math.max(0, beforeCount - afterCount);
+        writeDb(db);
+        res.json({
+          status: 'success',
+          removedDuplicates,
+          totalAhli: afterCount,
+          totalUnits: (db.units || []).length,
+          message:
+            removedDuplicates > 0
+              ? `Penyegerakan selesai: ${removedDuplicates} rekod duplikasi dibersihkan (${afterCount} rekod aktif).`
+              : `Pangkalan data telah disegerakkan (${afterCount} rekod ahli aktif, tiada duplikasi).`,
+        });
+        return;
+      }
+
+      if (action === 'CLEAR_ALL_DATA') {
+        const keepSchool = data?.keepSchoolProfile !== false;
+        const preservedProfile = keepSchool
+          ? db.schoolProfile
+          : {
+              schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
+              schoolCode: 'BBA8201',
+              schoolLogo: '',
+              ts25Logo: '',
+            };
+        db.schoolProfile = preservedProfile;
+        db.units = [];
+        db.reports = [];
+        db.takwim = [];
+        db.silibus = [];
+        db.carta = [];
+        db.ahli = [];
+        db.kehadiran = [];
+        writeDb(db);
+        res.json({
+          status: 'success',
+          message: 'Semua data kokurikulum dalam pangkalan data telah dipadamkan.',
+        });
         return;
       }
 

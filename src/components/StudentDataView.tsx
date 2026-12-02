@@ -405,6 +405,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   // Multi-unit Student Modal (All 4 co-curricular units in one form)
   const [showModal, setShowModal] = useState(false);
   const [editingOriginalId, setEditingOriginalId] = useState<string | null>(null);
+  const [editingOriginalUnits, setEditingOriginalUnits] = useState<string[]>([]);
   const [noIc, setNoIc] = useState('');
   const [studentName, setStudentName] = useState('');
   const [tahun, setTahun] = useState('Tahun 6');
@@ -427,23 +428,35 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
   // Group Ahli_Jawatan rows by unified ID (No. IC) so each student displays all 4 units cleanly
   const studentProfiles = useMemo<StudentProfileRow[]>(() => {
+    const zeroPrefixedTwelve = new Set<string>();
+    for (const row of ahli) {
+      const cand = normalizeStudentIc(row.noIc || row.studentId);
+      if (/^0\d{11}$/.test(cand)) zeroPrefixedTwelve.add(cand);
+    }
+
     const map = new Map<string, StudentProfileRow>();
     for (const row of ahli) {
       const cleanNoIc = normalizeStudentIc(row.noIc);
       const cleanSid = normalizeStudentIc(row.studentId);
-      const sid = cleanNoIc || cleanSid;
+      let sid = cleanNoIc || cleanSid;
+      if (/^\d{11}$/.test(sid) && zeroPrefixedTwelve.has(`0${sid}`)) {
+        sid = `0${sid}`;
+      }
+      if (!sid && row.name) {
+        sid = `nonic_${row.name.trim().toLowerCase()}_${normalizeTahunLabel(row.tahun, row.kelas).toLowerCase()}_${(row.kelas || '').trim().toLowerCase()}`;
+      }
       if (!sid) continue;
       const mapKey = sid.toLowerCase();
       const existing = map.get(mapKey) || {
         studentId: sid,
-        noIc: cleanNoIc || cleanSid || undefined,
+        noIc: cleanNoIc || cleanSid ? sid : undefined,
         name: row.name,
         tahun: normalizeTahunLabel(row.tahun, row.kelas),
         kelas: row.kelas,
         jantina: resolveJantina(row.name, row.jantina),
       };
       if (!existing.noIc && (cleanNoIc || cleanSid)) {
-        existing.noIc = cleanNoIc || cleanSid;
+        existing.noIc = sid;
       }
       const resolvedCat = findUnitKategori(row.unit, units, row.kategori);
       const entry = { unit: row.unit, jawatan: row.jawatan, skor: row.skorJawatan };
@@ -1113,20 +1126,37 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
         }
       }
 
-      const flattenedMembers = validParsedRows.flatMap((row) =>
-        row.entries.map((e) => ({
-          studentId: row.studentId,
-          noIc: row.noIc,
-          name: row.name,
-          tahun: row.tahun,
-          kelas: row.kelas,
-          jantina: row.jantina,
-          unit: e.unit.trim().replace(/\s+/g, ' '),
-          kategori: e.kategori,
-          jawatan: e.jawatan,
-          skorJawatan: e.skorJawatan,
-        }))
-      );
+      const dedupedMemberMap = new Map<string, {
+        studentId: string;
+        noIc?: string;
+        name: string;
+        tahun: string;
+        kelas: string;
+        jantina: 'L' | 'P';
+        unit: string;
+        kategori: KategoriUnit;
+        jawatan: string;
+        skorJawatan: number;
+      }>();
+      for (const row of validParsedRows) {
+        for (const e of row.entries) {
+          const cleanUnitName = e.unit.trim().replace(/\s+/g, ' ');
+          const dedupeKey = `${row.studentId.toLowerCase()}||${normalizeUnitKey(cleanUnitName)}`;
+          dedupedMemberMap.set(dedupeKey, {
+            studentId: row.studentId,
+            noIc: row.noIc,
+            name: row.name,
+            tahun: row.tahun,
+            kelas: row.kelas,
+            jantina: row.jantina,
+            unit: cleanUnitName,
+            kategori: e.kategori,
+            jawatan: e.jawatan,
+            skorJawatan: e.skorJawatan,
+          });
+        }
+      }
+      const flattenedMembers = Array.from(dedupedMemberMap.values());
 
       await saveMembersBatch(flattenedMembers, (curr, total) =>
         setImportProgress(`Menyimpan ${curr} / ${total} penyertaan unit...`)
@@ -1156,6 +1186,14 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   function openStudentModal(profile?: StudentProfileRow) {
     if (profile) {
       setEditingOriginalId(profile.studentId);
+      setEditingOriginalUnits(
+        [
+          profile.beruniform?.unit,
+          profile.kelab?.unit,
+          profile.sukan?.unit,
+          profile.rumah?.unit,
+        ].filter((u): u is string => Boolean(u && u.trim()))
+      );
       setNoIc(profile.noIc || profile.studentId);
       setStudentName(profile.name);
       setTahun(profile.tahun);
@@ -1171,6 +1209,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       setJawatanRumah(profile.rumah?.jawatan || 'Ahli Biasa');
     } else {
       setEditingOriginalId(null);
+      setEditingOriginalUnits([]);
       setNoIc('');
       setStudentName('');
       setTahun('Tahun 4');
@@ -1282,16 +1321,27 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
     setSavingStudent(true);
     try {
-      if (
-        editingOriginalId &&
-        normalizeStudentIc(editingOriginalId).toLowerCase() !== cleanIc.toLowerCase()
-      ) {
+      const idChanged =
+        Boolean(editingOriginalId) &&
+        normalizeStudentIc(editingOriginalId).toLowerCase() !== cleanIc.toLowerCase();
+      if (idChanged && editingOriginalId) {
         await postEkokuAction('DELETE_STUDENT', { studentId: editingOriginalId });
+      } else if (editingOriginalId && editingOriginalUnits.length > 0) {
+        const nextUnitKeys = new Set(records.map((r) => normalizeUnitKey(r.unit)));
+        for (const origUnit of editingOriginalUnits) {
+          if (!nextUnitKeys.has(normalizeUnitKey(origUnit))) {
+            await postEkokuAction('DELETE_MEMBER', {
+              studentId: cleanIc,
+              unit: origUnit,
+            });
+          }
+        }
       }
       await saveMembersBatch(records);
       await onRefresh();
       setShowModal(false);
       setEditingOriginalId(null);
+      setEditingOriginalUnits([]);
       setFeedback({
         type: 'success',
         text: `Maklumat lengkap murid ${studentName.trim()} (${records.length} unit) berjaya disimpan.`,

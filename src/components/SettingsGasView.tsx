@@ -151,6 +151,14 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
   const [copiedLink, setCopiedLink] = useState<'app' | 'gas' | null>(null);
   const [copiedGasCode, setCopiedGasCode] = useState(false);
   const [showGasCode, setShowGasCode] = useState(false);
+  const [syncingClean, setSyncingClean] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [keepSchoolProfileOnReset, setKeepSchoolProfileOnReset] = useState(true);
+  const [clearingAllData, setClearingAllData] = useState(false);
 
   const baseAppUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
@@ -400,6 +408,68 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
       setTimeout(() => setCopiedLink(null), 2500);
     } catch {
       // Clipboard fallback ignored cleanly
+    }
+  }
+
+  async function handleSyncAndCleanDb() {
+    setSyncFeedback(null);
+    setSyncingClean(true);
+    try {
+      const res = await postEkokuAction<{
+        removedDuplicates?: number;
+        totalAhli?: number;
+        totalUnits?: number;
+        message?: string;
+      }>('SYNC_AND_CLEAN_DB', {});
+      await onConfigUpdated();
+      setSyncFeedback({
+        type: 'success',
+        text:
+          res.message ||
+          `Segerak & pembersihan selesai (${res.removedDuplicates ?? 0} rekod duplikasi dibersihkan, ${res.totalAhli ?? 0} penyertaan murid diselaraskan).`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyegerak & membersihkan pangkalan data.';
+      const needsGasUpdate = msg.toLowerCase().includes('tidak dikenali');
+      setSyncFeedback({
+        type: 'error',
+        text: needsGasUpdate
+          ? 'Skrip Google Apps Script anda masih versi lama. Sila salin Kod Apps Script terkini di bahagian bawah, tampal ke Code.gs dan buat Deploy > Manage deployments > New version.'
+          : msg,
+      });
+    } finally {
+      setSyncingClean(false);
+    }
+  }
+
+  async function handleClearAllData() {
+    setSyncFeedback(null);
+    setClearingAllData(true);
+    try {
+      const res = await postEkokuAction<{ message?: string }>('CLEAR_ALL_DATA', {
+        keepSchoolProfile: keepSchoolProfileOnReset,
+      });
+      await onConfigUpdated();
+      setConfirmDeleteAll(false);
+      setSyncFeedback({
+        type: 'success',
+        text:
+          res.message ||
+          (keepSchoolProfileOnReset
+            ? 'Semua data murid, unit, kehadiran, laporan OPR, takwim dan silibus telah dipadam. Profil sekolah dikekalkan.'
+            : 'Semua data pangkalan data dan profil sekolah telah dipadam sepenuhnya.'),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memadam data keseluruhan.';
+      const needsGasUpdate = msg.toLowerCase().includes('tidak dikenali');
+      setSyncFeedback({
+        type: 'error',
+        text: needsGasUpdate
+          ? 'Skrip Google Apps Script anda masih versi lama. Sila salin Kod Apps Script terkini di bahagian bawah, tampal ke Code.gs dan buat Deploy > New version.'
+          : msg,
+      });
+    } finally {
+      setClearingAllData(false);
     }
   }
 
@@ -1039,6 +1109,130 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
               Kembali ke Mod Pelayan Aplikasi
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Penyelenggaraan, Segerak Google Sheet & Reset Data Keseluruhan */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Penyelenggaraan Pangkalan Data, Segerak Google Sheet &amp; Padam Keseluruhan
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Bersihkan rekod murid duplikasi dan segerakkan data antara Google Sheets, Data Murid dan Kehadiran Kokurikulum, atau kosongkan data keseluruhan untuk mula semula.
+            </p>
+          </div>
+          <span className="text-xs font-mono-tabular font-semibold text-slate-600 shrink-0">
+            Mod Aktif: {mode === 'gas' ? 'Google Sheets (GAS)' : 'Pelayan Aplikasi'}
+          </span>
+        </div>
+
+        {syncFeedback && (
+          <div
+            className={`flex items-start gap-2.5 p-3.5 rounded-lg border text-xs font-medium ${
+              syncFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            {syncFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            )}
+            <span>{syncFeedback.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {/* Segerak & Bersih Duplikasi Google Sheet */}
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-900">
+                Segerak &amp; Bersihkan Duplikasi Google Sheet
+              </p>
+              <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                Mengesan dan membuang baris murid duplikasi (No. IC &amp; unit yang sama), memulihkan sifar di hadapan No. IC, menyelaraskan katalog unit, serta menarik semula data terkini ke semua modul.
+              </p>
+            </div>
+            <div>
+              <button
+                type="button"
+                disabled={syncingClean || clearingAllData}
+                onClick={handleSyncAndCleanDb}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncingClean ? 'animate-spin' : ''}`} />
+                <span>
+                  {syncingClean ? 'Menyegerak & Membersih...' : 'Segerak Google Sheet & Bersih Duplikasi'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Padam Data Keseluruhan */}
+          <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/50 flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-rose-900">
+                Padam Data Keseluruhan (Reset Sistem)
+              </p>
+              <p className="text-xs text-rose-800/90 mt-1 leading-relaxed">
+                Mengosongkan semua data murid, kehadiran, senarai unit, laporan OPR, takwim dan silibus di {mode === 'gas' ? 'Google Sheets dan pelayan' : 'pangkalan data pelayan'} untuk sesi baharu atau muat naik semula Excel.
+              </p>
+            </div>
+
+            {!confirmDeleteAll ? (
+              <div>
+                <button
+                  type="button"
+                  disabled={syncingClean || clearingAllData}
+                  onClick={() => {
+                    setSyncFeedback(null);
+                    setConfirmDeleteAll(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-rose-700 bg-white border border-rose-300 rounded-lg hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Padam Data Keseluruhan</span>
+                </button>
+              </div>
+            ) : (
+              <div className="p-3 bg-white border border-rose-200 rounded-lg space-y-2.5">
+                <p className="text-xs font-semibold text-rose-900">
+                  Sahkan pemadaman data keseluruhan? Tindakan ini tidak boleh diundur.
+                </p>
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={keepSchoolProfileOnReset}
+                    onChange={(e) => setKeepSchoolProfileOnReset(e.target.checked)}
+                    className="rounded border-slate-300 text-[#0F3D5E]"
+                  />
+                  <span>Kekalkan Nama Sekolah, Kod &amp; Logo (Profil Sekolah)</span>
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={clearingAllData}
+                    onClick={() => setConfirmDeleteAll(false)}
+                    className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={clearingAllData}
+                    onClick={handleClearAllData}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{clearingAllData ? 'Memadam Data...' : 'Ya, Padam Semua Data'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
