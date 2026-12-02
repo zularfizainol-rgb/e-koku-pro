@@ -1114,17 +1114,6 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       });
 
       const discoveredUnitsList = Array.from(uniqueUnitsMap.values());
-      if (discoveredUnitsList.length > 0) {
-        setImportProgress(`Mengesahkan ${discoveredUnitsList.length} unit kokurikulum...`);
-        try {
-          await postEkokuAction('SAVE_UNITS', discoveredUnitsList);
-        } catch (unitErr) {
-          const msg = unitErr instanceof Error ? unitErr.message.toLowerCase() : '';
-          if (!msg.includes('tidak dikenali')) {
-            throw unitErr;
-          }
-        }
-      }
 
       const dedupedMemberMap = new Map<string, {
         studentId: string;

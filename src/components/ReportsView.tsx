@@ -234,7 +234,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   async function handleImageSlotChange(index: number, file?: File | null) {
     if (!file) return;
     try {
-      const compressed = await compressImageToBase64(file, 1200, 0.78);
+      const compressed = await compressImageToBase64(file, 960, 0.72);
       setImages((prev) => {
         const next = [...prev];
         next[index] = compressed;

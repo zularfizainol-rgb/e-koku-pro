@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -18,8 +18,11 @@ import {
   getBackendMode,
   isStaticFallbackMode,
   saveGasUrl,
+  saveServerGasConfig,
   setBackendMode,
+  subscribeDatasetMutation,
 } from './services/ekokuApi';
+import { applyDatasetMutation } from './utils/datasetPatch';
 import { deriveEffectiveUnitCatalog } from './utils/unitCatalog';
 import { DashboardView } from './components/DashboardView';
 import { ReportsView } from './components/ReportsView';
@@ -70,6 +73,7 @@ export default function App() {
   // Shared modal triggers for ReportsView
   const [selectedReport, setSelectedReport] = useState<LaporanOPR | null>(null);
   const [showNewReportModal, setShowNewReportModal] = useState(false);
+  const bgSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadData = useCallback(async (isInitial = false) => {
     if (isInitial) setLoading(true);
@@ -78,10 +82,13 @@ export default function App() {
     try {
       if (isInitial && typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search);
-        const gasParam = params.get('gas');
+        const gasParam = (params.get('gas') || '').trim();
         if (gasParam && gasParam.startsWith('https://script.google.com/')) {
           saveGasUrl(gasParam);
           setBackendMode('gas');
+          if (params.get('role') === 'guru') {
+            void saveServerGasConfig('gas', gasParam);
+          }
         }
       }
       const result = await fetchEkokuData();
@@ -94,8 +101,33 @@ export default function App() {
     }
   }, []);
 
+  const scheduleBackgroundRefresh = useCallback(async () => {
+    if (bgSyncTimerRef.current) {
+      clearTimeout(bgSyncTimerRef.current);
+    }
+    bgSyncTimerRef.current = setTimeout(() => {
+      bgSyncTimerRef.current = null;
+      fetchEkokuData()
+        .then((result) => {
+          setData(result);
+        })
+        .catch(() => {
+          // Abaikan ralat segerak latar senyap; paparan semasa sudah dikemas kini
+        });
+    }, 900);
+  }, []);
+
   useEffect(() => {
     loadData(true);
+    const unsubscribe = subscribeDatasetMutation((action, payload, response) => {
+      setData((prev) => (prev ? applyDatasetMutation(prev, action, payload, response) : prev));
+    });
+    return () => {
+      unsubscribe();
+      if (bgSyncTimerRef.current) {
+        clearTimeout(bgSyncTimerRef.current);
+      }
+    };
   }, [loadData]);
 
   function handleNavigate(tab: TabKey) {
@@ -462,7 +494,7 @@ export default function App() {
                   onSelectReport={setSelectedReport}
                   showNewModal={showNewReportModal}
                   onSetShowNewModal={setShowNewReportModal}
-                  onRefresh={() => loadData(false)}
+                  onRefresh={scheduleBackgroundRefresh}
                 />
               )}
 
@@ -471,7 +503,7 @@ export default function App() {
                   ahli={data.ahli}
                   units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
-                  onRefresh={() => loadData(false)}
+                  onRefresh={scheduleBackgroundRefresh}
                 />
               )}
 
@@ -481,7 +513,7 @@ export default function App() {
                   kehadiran={data.kehadiran}
                   units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
-                  onRefresh={() => loadData(false)}
+                  onRefresh={scheduleBackgroundRefresh}
                 />
               )}
 
@@ -499,7 +531,7 @@ export default function App() {
                 <TakwimView
                   takwim={data.takwim}
                   reports={data.reports}
-                  onRefresh={() => loadData(false)}
+                  onRefresh={scheduleBackgroundRefresh}
                   onOpenReportById={handleOpenReportById}
                 />
               )}
@@ -509,7 +541,7 @@ export default function App() {
                   silibus={data.silibus}
                   carta={data.carta}
                   units={effectiveUnits}
-                  onRefresh={() => loadData(false)}
+                  onRefresh={scheduleBackgroundRefresh}
                 />
               )}
 

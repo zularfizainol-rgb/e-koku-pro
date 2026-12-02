@@ -23,10 +23,15 @@ import {
   BackendMode,
   DEFAULT_SCHOOL_PROFILE,
   getBackendMode,
+  getLocalSchoolProfile,
   getSavedGasUrl,
+  getShareBaseUrl,
+  isCustomizedSchoolProfile,
+  mergeSchoolProfiles,
   postEkokuAction,
   saveGasUrl,
   saveSchoolProfile,
+  saveServerGasConfig,
   setBackendMode,
   testGasConnection,
 } from '../services/ekokuApi';
@@ -36,7 +41,7 @@ import {
   SchoolProfile,
   UnitCatalogItem,
 } from '../types/ekoku';
-import { compressImageToBase64 } from '../utils/imageCompress';
+import { compressLogoToPortableBase64 } from '../utils/imageCompress';
 import { GAS_SCRIPT_TEMPLATE } from '../utils/gasTemplate';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
@@ -160,8 +165,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
   const [keepSchoolProfileOnReset, setKeepSchoolProfileOnReset] = useState(true);
   const [clearingAllData, setClearingAllData] = useState(false);
 
-  const baseAppUrl =
-    typeof window !== 'undefined' ? window.location.origin : '';
+  const baseAppUrl = getShareBaseUrl();
   const teacherDirectUrl = `${baseAppUrl}/?role=guru`;
   const teacherGasUrl = gasUrl.trim()
     ? `${baseAppUrl}/?role=guru&gas=${encodeURIComponent(gasUrl.trim())}`
@@ -174,7 +178,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     if (!file) return;
     setSchoolFeedback(null);
     try {
-      const compressed = await compressImageToBase64(file, 220, 0.80);
+      const compressed = await compressLogoToPortableBase64(file);
       if (target === 'school') setSchoolLogo(compressed);
       else setTs25Logo(compressed);
     } catch (err) {
@@ -199,7 +203,10 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
       await onConfigUpdated();
       setSchoolFeedback({
         type: 'success',
-        text: 'Maklumat sekolah, kod sekolah dan logo berjaya disimpan.',
+        text:
+          mode === 'gas'
+            ? 'Maklumat sekolah, kod sekolah dan logo berjaya disimpan ke Google Sheets & pelayan untuk paparan semua peranti.'
+            : 'Maklumat sekolah, kod sekolah dan logo berjaya disimpan.',
       });
     } catch (err) {
       setSchoolFeedback({
@@ -373,9 +380,43 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
         saveGasUrl(gasUrl);
         setBackendMode('gas');
         setMode('gas');
+        await saveServerGasConfig('gas', gasUrl);
+
+        const localCandidate: Partial<SchoolProfile> = {
+          schoolName: schoolName.trim(),
+          schoolCode: schoolCode.trim().toUpperCase(),
+          schoolLogo,
+          ts25Logo,
+        };
+        const mergedProfile = mergeSchoolProfiles(
+          res.schoolProfile,
+          localCandidate,
+          schoolProfile,
+          getLocalSchoolProfile()
+        );
+        const gasNeedsProfileSync =
+          isCustomizedSchoolProfile(mergedProfile) &&
+          (!res.schoolProfile ||
+            res.schoolProfile.schoolName !== mergedProfile.schoolName ||
+            res.schoolProfile.schoolCode !== mergedProfile.schoolCode ||
+            (!res.schoolProfile.schoolLogo && Boolean(mergedProfile.schoolLogo)) ||
+            (!res.schoolProfile.ts25Logo && Boolean(mergedProfile.ts25Logo)) ||
+            String(res.schoolProfile.schoolLogo || '').startsWith('/uploads/') ||
+            String(res.schoolProfile.ts25Logo || '').startsWith('/uploads/'));
+
+        let profileSyncedNote = '';
+        if (gasNeedsProfileSync) {
+          try {
+            await saveSchoolProfile(mergedProfile);
+            profileSyncedNote = ' Profil & logo sekolah turut disegerakkan ke Google Sheets.';
+          } catch {
+            // Keep GAS connection active even if optional profile push fails
+          }
+        }
+
         setFeedback({
           type: 'success',
-          text: `Sambungan GAS berjaya! (${res.reports.length} laporan OPR, ${res.ahli.length} ahli PAJSK disegerakkan.)`,
+          text: `Sambungan GAS berjaya! (${res.reports.length} laporan OPR, ${res.ahli.length} ahli PAJSK disegerakkan.)${profileSyncedNote}`,
         });
         await onConfigUpdated();
       } catch (err) {
@@ -393,6 +434,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
       saveGasUrl(gasUrl);
       setBackendMode('local');
       setMode('local');
+      await saveServerGasConfig('local', gasUrl);
       setFeedback({
         type: 'success',
         text: 'Bertukar kepada Pangkalan Data Pelayan Aplikasi terbina dalam.',
@@ -421,6 +463,25 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
         totalUnits?: number;
         message?: string;
       }>('SYNC_AND_CLEAN_DB', {});
+
+      const mergedProfile = mergeSchoolProfiles(
+        schoolProfile,
+        {
+          schoolName: schoolName.trim(),
+          schoolCode: schoolCode.trim().toUpperCase(),
+          schoolLogo,
+          ts25Logo,
+        },
+        getLocalSchoolProfile()
+      );
+      if (isCustomizedSchoolProfile(mergedProfile)) {
+        try {
+          await saveSchoolProfile(mergedProfile);
+        } catch {
+          // Abaikan jika simpan profil sekolah gagal sementara
+        }
+      }
+
       await onConfigUpdated();
       setSyncFeedback({
         type: 'success',
@@ -497,7 +558,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
                 Profil Sekolah & Identiti TS25
               </h2>
               <p className="text-xs text-slate-500">
-                Dipaparkan pada bar sisi aplikasi dan kepala surat cetakan Laporan OPR (A4).
+                Dipaparkan pada bar sisi aplikasi, Semakan Ibu Bapa (telefon, tablet &amp; komputer lain) dan kepala surat cetakan Laporan OPR (A4).
               </p>
             </div>
           </div>

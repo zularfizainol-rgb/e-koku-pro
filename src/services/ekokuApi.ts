@@ -1,16 +1,96 @@
 import { EkokuDataset, SchoolProfile } from '../types/ekoku';
 import { applyStaticAction, getStaticDataset } from '../utils/localFallbackDb';
+import { convertImageUrlToPortableBase64 } from '../utils/imageCompress';
 
 const STORAGE_GAS_URL_KEY = 'ekoku_pro_gas_url';
 const STORAGE_MODE_KEY = 'ekoku_pro_backend_mode';
 const STORAGE_SCHOOL_KEY = 'ekoku_pro_school_profile';
 
 const ENV_GAS_URL = (import.meta.env.VITE_GAS_URL || '').trim();
+const memoryStorage = new Map<string, string>();
 
 let staticHostFallbackActive = false;
 
+type DatasetMutationListener = (
+  action: string,
+  data: unknown,
+  response?: Record<string, unknown>
+) => void;
+
+const mutationListeners = new Set<DatasetMutationListener>();
+
+export function subscribeDatasetMutation(listener: DatasetMutationListener): () => void {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
+
+function notifyDatasetMutation(
+  action: string,
+  data: unknown,
+  response?: Record<string, unknown>
+): void {
+  mutationListeners.forEach((listener) => {
+    try {
+      listener(action, data, response);
+    } catch {
+      // Ignore subscriber render edge cases
+    }
+  });
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientGasError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('tamat masa') ||
+    msg.includes('timeout') ||
+    msg.includes('lock') ||
+    msg.includes('sibuk') ||
+    msg.includes('too many times') ||
+    msg.includes('502') ||
+    msg.includes('503') ||
+    msg.includes('504') ||
+    msg.includes('429')
+  );
+}
+
+function safeStorageGet(key: string): string {
+  try {
+    const val = localStorage.getItem(key);
+    if (val !== null) return val;
+  } catch {
+    // Fallback to in-memory storage in restricted mobile WebViews / Private Mode
+  }
+  return memoryStorage.get(key) || '';
+}
+
+function safeStorageSet(key: string, value: string): void {
+  memoryStorage.set(key, value);
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage restriction errors safely
+  }
+}
+
 export function isStaticFallbackMode(): boolean {
   return staticHostFallbackActive;
+}
+
+export function getShareBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const origin = window.location.origin;
+  if (origin.startsWith('https://ais-dev-')) {
+    return origin.replace('https://ais-dev-', 'https://ais-pre-');
+  }
+  return origin;
 }
 
 export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
@@ -23,32 +103,55 @@ export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
 export type BackendMode = 'local' | 'gas';
 
 export function getSavedGasUrl(): string {
-  return localStorage.getItem(STORAGE_GAS_URL_KEY) || ENV_GAS_URL;
+  return safeStorageGet(STORAGE_GAS_URL_KEY) || ENV_GAS_URL;
 }
 
 export function saveGasUrl(url: string): void {
-  localStorage.setItem(STORAGE_GAS_URL_KEY, url.trim());
+  safeStorageSet(STORAGE_GAS_URL_KEY, url.trim());
 }
 
 export function getBackendMode(): BackendMode {
-  const saved = localStorage.getItem(STORAGE_MODE_KEY);
+  const saved = safeStorageGet(STORAGE_MODE_KEY);
   if (saved === 'gas' && getSavedGasUrl()) return 'gas';
   if (!saved && ENV_GAS_URL) return 'gas';
   return 'local';
 }
 
 export function setBackendMode(mode: BackendMode): void {
-  localStorage.setItem(STORAGE_MODE_KEY, mode);
+  safeStorageSet(STORAGE_MODE_KEY, mode);
 }
 
-function isDefaultSchoolName(name?: string | null): boolean {
+export function isDefaultSchoolName(name?: string | null): boolean {
   const cleaned = String(name || '').trim();
   return !cleaned || cleaned === DEFAULT_SCHOOL_PROFILE.schoolName;
 }
 
-function isDefaultSchoolCode(code?: string | null): boolean {
+export function isDefaultSchoolCode(code?: string | null): boolean {
   const cleaned = String(code || '').trim().toUpperCase();
   return !cleaned || cleaned === DEFAULT_SCHOOL_PROFILE.schoolCode;
+}
+
+export function isCustomizedSchoolProfile(profile?: Partial<SchoolProfile> | null): boolean {
+  if (!profile) return false;
+  return (
+    !isDefaultSchoolName(profile.schoolName) ||
+    !isDefaultSchoolCode(profile.schoolCode) ||
+    Boolean(String(profile.schoolLogo || '').trim()) ||
+    Boolean(String(profile.ts25Logo || '').trim())
+  );
+}
+
+function pickBestLogo(
+  candidates: Array<Partial<SchoolProfile>>,
+  field: 'schoolLogo' | 'ts25Logo'
+): string {
+  const values = candidates
+    .map((c) => String(c[field] || '').trim())
+    .filter(Boolean);
+  const portable = values.find(
+    (v) => v.startsWith('data:') || v.startsWith('http://') || v.startsWith('https://')
+  );
+  return portable || values[0] || '';
 }
 
 export function mergeSchoolProfiles(
@@ -66,8 +169,8 @@ export function mergeSchoolProfiles(
     .find((code) => code && !isDefaultSchoolCode(code));
   const anyCode = valid.map((c) => String(c.schoolCode || '').trim()).find(Boolean);
 
-  const schoolLogo = valid.map((c) => String(c.schoolLogo || '').trim()).find(Boolean) || '';
-  const ts25Logo = valid.map((c) => String(c.ts25Logo || '').trim()).find(Boolean) || '';
+  const schoolLogo = pickBestLogo(valid, 'schoolLogo');
+  const ts25Logo = pickBestLogo(valid, 'ts25Logo');
 
   return {
     schoolName: customName || anyName || DEFAULT_SCHOOL_PROFILE.schoolName,
@@ -79,7 +182,7 @@ export function mergeSchoolProfiles(
 
 export function getLocalSchoolProfile(): SchoolProfile {
   try {
-    const raw = localStorage.getItem(STORAGE_SCHOOL_KEY);
+    const raw = safeStorageGet(STORAGE_SCHOOL_KEY);
     if (raw) {
       return { ...DEFAULT_SCHOOL_PROFILE, ...JSON.parse(raw) };
     }
@@ -90,10 +193,41 @@ export function getLocalSchoolProfile(): SchoolProfile {
 }
 
 export function saveLocalSchoolProfile(profile: SchoolProfile): void {
-  localStorage.setItem(STORAGE_SCHOOL_KEY, JSON.stringify(profile));
+  safeStorageSet(STORAGE_SCHOOL_KEY, JSON.stringify(profile));
 }
 
-async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
+function getUrlSchoolFallback(): Partial<SchoolProfile> | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const sn = (params.get('sn') || '').trim();
+    const sc = (params.get('sc') || '').trim();
+    if (!sn && !sc) return undefined;
+    return {
+      schoolName: sn || undefined,
+      schoolCode: sc || undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+export async function saveServerGasConfig(mode: BackendMode, gasUrl: string): Promise<void> {
+  try {
+    await fetch('/api/ekoku', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'SAVE_GAS_CONFIG',
+        data: { mode, gasUrl: gasUrl.trim() },
+      }),
+    });
+  } catch {
+    // Ignore on static hosting
+  }
+}
+
+async function fetchGasGetOnce(gasUrl: string): Promise<EkokuDataset> {
   try {
     const proxyRes = await fetch(
       `/api/gas-proxy?url=${encodeURIComponent(gasUrl)}&_t=${Date.now()}`,
@@ -112,9 +246,15 @@ async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
         }
         return json as EkokuDataset;
       }
+    } else if (proxyRes.status >= 500) {
+      throw new Error(`Pelayan proksi GAS sibuk (${proxyRes.status})`);
     }
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith('Ralat daripada Google Apps Script')) {
+    if (
+      err instanceof Error &&
+      (err.message.startsWith('Ralat daripada Google Apps Script') ||
+        err.message.startsWith('Pelayan proksi GAS'))
+    ) {
       throw err;
     }
   }
@@ -154,7 +294,19 @@ async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
   }
 }
 
-async function fetchGasPost<T = Record<string, unknown>>(
+async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
+  try {
+    return await fetchGasGetOnce(gasUrl);
+  } catch (err) {
+    if (isTransientGasError(err)) {
+      await sleepMs(450 + Math.round(Math.random() * 350));
+      return fetchGasGetOnce(gasUrl);
+    }
+    throw err;
+  }
+}
+
+async function fetchGasPostOnce<T = Record<string, unknown>>(
   gasUrl: string,
   payload: unknown
 ): Promise<{ status: string; message?: string } & T> {
@@ -174,6 +326,8 @@ async function fetchGasPost<T = Record<string, unknown>>(
         }
         return json;
       }
+    } else if (proxyRes.status >= 500) {
+      throw new Error(`Pelayan proksi GAS sibuk (${proxyRes.status})`);
     }
   } catch (err) {
     if (err instanceof Error && err.message !== 'Failed to fetch') {
@@ -215,14 +369,40 @@ async function fetchGasPost<T = Record<string, unknown>>(
   }
 }
 
+async function fetchGasPost<T = Record<string, unknown>>(
+  gasUrl: string,
+  payload: unknown
+): Promise<{ status: string; message?: string } & T> {
+  const maxAttempts = 3;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fetchGasPostOnce<T>(gasUrl, payload);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < maxAttempts && isTransientGasError(err)) {
+        const backoff = attempt * 550 + Math.round(Math.random() * 450);
+        await sleepMs(backoff);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolProfile> {
   const mode = getBackendMode();
   const gasUrl = getSavedGasUrl();
+  const [portableSchoolLogo, portableTs25Logo] = await Promise.all([
+    convertImageUrlToPortableBase64(String(profile.schoolLogo || '')),
+    convertImageUrlToPortableBase64(String(profile.ts25Logo || '')),
+  ]);
   const normalizedInput: SchoolProfile = {
     schoolName: String(profile.schoolName || '').trim(),
     schoolCode: String(profile.schoolCode || '').trim().toUpperCase(),
-    schoolLogo: String(profile.schoolLogo || ''),
-    ts25Logo: String(profile.ts25Logo || ''),
+    schoolLogo: portableSchoolLogo,
+    ts25Logo: portableTs25Logo,
   };
 
   if (mode === 'gas' && gasUrl) {
@@ -239,21 +419,18 @@ export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolP
         }
       : normalizedInput;
     saveLocalSchoolProfile(saved);
+    notifyDatasetMutation('SAVE_SCHOOL_PROFILE', saved, { schoolProfile: saved });
     try {
       applyStaticAction('SAVE_SCHOOL_PROFILE', saved);
     } catch {
       // Ignore storage quota edge case
     }
-    // Mirror ke pelayan tempatan supaya pautan Semakan Ibu Bapa tanpa parameter &gas= tetap memaparkan nama & logo sekolah
-    try {
-      await fetch('/api/ekoku', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'SAVE_SCHOOL_PROFILE', data: saved }),
-      });
-    } catch {
-      // Abaikan jika hos statik tanpa pelayan Express
-    }
+    // Mirror ke pelayan tempatan secara latar supaya tidak melambatkan simpanan
+    void fetch('/api/ekoku', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'SAVE_SCHOOL_PROFILE', data: saved }),
+    }).catch(() => undefined);
     return saved;
   }
 
@@ -307,6 +484,7 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
   const mode = getBackendMode();
   const gasUrl = getSavedGasUrl();
   const localCacheProfile = getLocalSchoolProfile();
+  const urlSchoolFallback = getUrlSchoolFallback();
   let staticProfile: Partial<SchoolProfile> | undefined;
   try {
     staticProfile = getStaticDataset().schoolProfile;
@@ -316,24 +494,29 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
 
   if (mode === 'gas' && gasUrl) {
     staticHostFallbackActive = false;
-    const [data, localProfileRes] = await Promise.all([
-      fetchGasGet(gasUrl),
-      fetch('/api/ekoku', {
+    const data = await fetchGasGet(gasUrl);
+    const gasProfileComplete =
+      !isDefaultSchoolName(data.schoolProfile?.schoolName) &&
+      !isDefaultSchoolCode(data.schoolProfile?.schoolCode) &&
+      Boolean(data.schoolProfile?.schoolLogo) &&
+      Boolean(data.schoolProfile?.ts25Logo);
+
+    let serverMirrorProfile: Partial<SchoolProfile> | undefined;
+    if (!gasProfileComplete) {
+      const localProfileRes = await fetch('/api/ekoku', {
         method: 'GET',
         cache: 'no-store',
         headers: { Accept: 'application/json' },
-      }).catch(() => null),
-    ]);
-
-    let serverMirrorProfile: Partial<SchoolProfile> | undefined;
-    if (localProfileRes && localProfileRes.ok) {
-      const ct = localProfileRes.headers.get('content-type') || '';
-      if (ct.includes('application/json')) {
-        try {
-          const localJson = await localProfileRes.json();
-          serverMirrorProfile = localJson.schoolProfile;
-        } catch {
-          // Fallback to localStorage
+      }).catch(() => null);
+      if (localProfileRes && localProfileRes.ok) {
+        const ct = localProfileRes.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          try {
+            const localJson = await localProfileRes.json();
+            serverMirrorProfile = localJson.schoolProfile;
+          } catch {
+            // Fallback to localStorage
+          }
         }
       }
     }
@@ -342,7 +525,8 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
       data.schoolProfile,
       serverMirrorProfile,
       localCacheProfile,
-      staticProfile
+      staticProfile,
+      urlSchoolFallback
     );
     saveLocalSchoolProfile(schoolProfile);
     return { ...data, schoolProfile };
@@ -360,7 +544,11 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
     if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
       staticHostFallbackActive = true;
       const staticData = getStaticDataset();
-      const mergedProfile = mergeSchoolProfiles(staticData.schoolProfile, localCacheProfile);
+      const mergedProfile = mergeSchoolProfiles(
+        staticData.schoolProfile,
+        localCacheProfile,
+        urlSchoolFallback
+      );
       saveLocalSchoolProfile(mergedProfile);
       return { ...staticData, schoolProfile: mergedProfile };
     }
@@ -370,10 +558,33 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
     }
     staticHostFallbackActive = false;
     const json = (await res.json()) as EkokuDataset;
+
+    // Auto-adopt server-persisted GAS config if this new device/browser has no local GAS URL yet
+    if (
+      !safeStorageGet(STORAGE_MODE_KEY) &&
+      json.gasConfig?.mode === 'gas' &&
+      json.gasConfig.gasUrl &&
+      json.gasConfig.gasUrl.startsWith('https://script.google.com/')
+    ) {
+      saveGasUrl(json.gasConfig.gasUrl);
+      setBackendMode('gas');
+      const gasData = await fetchGasGet(json.gasConfig.gasUrl);
+      const mergedFromGas = mergeSchoolProfiles(
+        gasData.schoolProfile,
+        json.schoolProfile,
+        localCacheProfile,
+        staticProfile,
+        urlSchoolFallback
+      );
+      saveLocalSchoolProfile(mergedFromGas);
+      return { ...gasData, schoolProfile: mergedFromGas };
+    }
+
     const schoolProfile = mergeSchoolProfiles(
       json.schoolProfile,
       localCacheProfile,
-      staticProfile
+      staticProfile,
+      urlSchoolFallback
     );
     saveLocalSchoolProfile(schoolProfile);
     return {
@@ -384,7 +595,11 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
     if (err instanceof TypeError) {
       staticHostFallbackActive = true;
       const staticData = getStaticDataset();
-      const mergedProfile = mergeSchoolProfiles(staticData.schoolProfile, localCacheProfile);
+      const mergedProfile = mergeSchoolProfiles(
+        staticData.schoolProfile,
+        localCacheProfile,
+        urlSchoolFallback
+      );
       saveLocalSchoolProfile(mergedProfile);
       return { ...staticData, schoolProfile: mergedProfile };
     }
@@ -430,16 +645,13 @@ export async function postEkokuAction<T = Record<string, unknown>>(
       if (!(data as { keepSchoolProfile?: boolean } | undefined)?.keepSchoolProfile) {
         saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
       }
-      try {
-        await fetch('/api/ekoku', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-      } catch {
-        // Ignore if static host
-      }
+      void fetch('/api/ekoku', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => undefined);
     }
+    notifyDatasetMutation(action, data, res as Record<string, unknown>);
     return res;
   }
 
@@ -448,6 +660,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     if (action === 'CLEAR_ALL_DATA' && !(data as { keepSchoolProfile?: boolean } | undefined)?.keepSchoolProfile) {
       saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
     }
+    notifyDatasetMutation(action, data, fallbackRes as Record<string, unknown>);
     return fallbackRes;
   }
 
@@ -463,6 +676,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     if (action === 'CLEAR_ALL_DATA' && !(data as { keepSchoolProfile?: boolean } | undefined)?.keepSchoolProfile) {
       saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
     }
+    notifyDatasetMutation(action, data, fallbackRes as Record<string, unknown>);
     return fallbackRes;
   }
   if (!res.ok) {
@@ -482,6 +696,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
       saveLocalSchoolProfile(DEFAULT_SCHOOL_PROFILE);
     }
   }
+  notifyDatasetMutation(action, data, json as Record<string, unknown>);
   return json;
 }
 
@@ -504,7 +719,7 @@ export async function saveMembersBatch(
   const gasUrl = getSavedGasUrl();
 
   if (mode === 'gas' && gasUrl) {
-    const chunkSize = 250;
+    const chunkSize = 500;
     let savedSoFar = 0;
     for (let i = 0; i < members.length; i += chunkSize) {
       const chunk = members.slice(i, i + chunkSize);
@@ -512,7 +727,7 @@ export async function saveMembersBatch(
         await fetchGasPost(gasUrl, { action: 'SAVE_MEMBERS_BATCH', data: chunk });
       } catch (firstErr) {
         try {
-          await new Promise((r) => setTimeout(r, 800));
+          await sleepMs(750);
           await fetchGasPost(gasUrl, { action: 'SAVE_MEMBERS_BATCH', data: chunk });
         } catch (retryErr) {
           const reason =
@@ -526,6 +741,7 @@ export async function saveMembersBatch(
           );
         }
       }
+      notifyDatasetMutation('SAVE_MEMBERS_BATCH', chunk);
       savedSoFar = Math.min(i + chunk.length, members.length);
       onProgress?.(savedSoFar, members.length);
     }
@@ -537,6 +753,7 @@ export async function saveMembersBatch(
 
   if (staticHostFallbackActive) {
     const res = applyStaticAction('SAVE_MEMBERS_BATCH', members);
+    notifyDatasetMutation('SAVE_MEMBERS_BATCH', members, res as Record<string, unknown>);
     onProgress?.(members.length, members.length);
     return res;
   }
@@ -551,6 +768,7 @@ export async function saveMembersBatch(
   if (res.status === 404 || (res.ok && !contentType.includes('application/json'))) {
     staticHostFallbackActive = true;
     const fallback = applyStaticAction('SAVE_MEMBERS_BATCH', members);
+    notifyDatasetMutation('SAVE_MEMBERS_BATCH', members, fallback as Record<string, unknown>);
     onProgress?.(members.length, members.length);
     return fallback;
   }
@@ -561,6 +779,7 @@ export async function saveMembersBatch(
   if (json.status === 'error') {
     throw new Error(json.message || 'Import Excel gagal');
   }
+  notifyDatasetMutation('SAVE_MEMBERS_BATCH', members, json as Record<string, unknown>);
   onProgress?.(members.length, members.length);
   return json;
 }

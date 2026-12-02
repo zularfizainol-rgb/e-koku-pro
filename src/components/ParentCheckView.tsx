@@ -19,7 +19,14 @@ import {
   SchoolProfile,
   UnitCatalogItem,
 } from '../types/ekoku';
-import { DEFAULT_SCHOOL_PROFILE, getBackendMode, getSavedGasUrl } from '../services/ekokuApi';
+import {
+  DEFAULT_SCHOOL_PROFILE,
+  getBackendMode,
+  getSavedGasUrl,
+  getShareBaseUrl,
+  isDefaultSchoolCode,
+  isDefaultSchoolName,
+} from '../services/ekokuApi';
 import {
   deriveEffectiveUnitCatalog,
   findUnitKategori,
@@ -93,10 +100,25 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
   // Build deduplicated student records with all 4 units & attendance stats
   const studentIndex = useMemo<StudentSummary[]>(() => {
     const map = new Map<string, StudentSummary>();
+    const zeroPrefixed12 = new Set<string>();
+    for (const row of ahli) {
+      const candidate = normalizeStudentIc(row.noIc) || normalizeStudentIc(row.studentId);
+      if (/^0\d{11}$/.test(candidate)) {
+        zeroPrefixed12.add(candidate);
+      }
+    }
+
+    const resolveCanonicalIc = (raw?: string | number | null): string => {
+      const cleaned = normalizeStudentIc(raw);
+      if (/^\d{11}$/.test(cleaned) && zeroPrefixed12.has(`0${cleaned}`)) {
+        return `0${cleaned}`;
+      }
+      return cleaned;
+    };
 
     for (const row of ahli) {
-      const cleanNoIc = normalizeStudentIc(row.noIc);
-      const cleanSid = normalizeStudentIc(row.studentId);
+      const cleanNoIc = resolveCanonicalIc(row.noIc);
+      const cleanSid = resolveCanonicalIc(row.studentId);
       const sid = cleanNoIc || cleanSid;
       if (!sid) continue;
       const mapKey = sid.toLowerCase();
@@ -123,7 +145,15 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
         const totalSessions = unitLogs.length;
         const attended = unitLogs.filter(
           (k) =>
-            !k.absentIds.some((id) => normalizeStudentIc(id).toLowerCase() === mapKey)
+            !k.absentIds.some((id) => {
+              const norm = resolveCanonicalIc(id).toLowerCase();
+              if (!norm) return false;
+              if (norm === mapKey) return true;
+              if (mapKey.length === 12 && mapKey.startsWith('0') && norm === mapKey.slice(1)) {
+                return true;
+              }
+              return false;
+            })
         ).length;
 
         existing.units[resolvedCat] = {
@@ -152,7 +182,14 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
         const icNorm = s.noIc ? normalizeIc(s.noIc) : '';
         const idNorm = normalizeIc(s.studentId);
         if (icNorm === target || idNorm === target) return true;
-        if (target.length === 12 && target.startsWith('0') && icNorm === target.slice(1)) {
+        if (
+          target.length === 12 &&
+          target.startsWith('0') &&
+          (icNorm === target.slice(1) || idNorm === target.slice(1))
+        ) {
+          return true;
+        }
+        if (target.length === 11 && (`0${target}` === icNorm || `0${target}` === idNorm)) {
           return true;
         }
         return false;
@@ -180,11 +217,21 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
     setValidationMsg('');
   }
 
-  const baseAppUrl = typeof window !== 'undefined' ? window.location.origin : '';
-  const gasUrl = getBackendMode() === 'gas' ? getSavedGasUrl() : '';
-  const parentShareUrl = gasUrl
-    ? `${baseAppUrl}/?role=ibubapa&gas=${encodeURIComponent(gasUrl)}`
-    : `${baseAppUrl}/?role=ibubapa`;
+  const baseAppUrl = getShareBaseUrl();
+  const backendMode = getBackendMode();
+  const gasUrl = backendMode === 'gas' ? getSavedGasUrl() : '';
+  const shareParams = new URLSearchParams();
+  shareParams.set('role', 'ibubapa');
+  if (gasUrl) {
+    shareParams.set('gas', gasUrl);
+  }
+  if (schoolProfile?.schoolName && !isDefaultSchoolName(schoolProfile.schoolName)) {
+    shareParams.set('sn', schoolProfile.schoolName.trim());
+  }
+  if (schoolProfile?.schoolCode && !isDefaultSchoolCode(schoolProfile.schoolCode)) {
+    shareParams.set('sc', schoolProfile.schoolCode.trim().toUpperCase());
+  }
+  const parentShareUrl = `${baseAppUrl}/?${shareParams.toString()}`;
 
   async function handleCopyShareLink() {
     try {
@@ -235,32 +282,43 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
 
       {/* Share Link Box for Teachers / Admins */}
       {!isParentPortal && (
-        <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900">
-              Pautan Khas Semakan Ibu Bapa (WhatsApp / Telegram Sekolah)
-            </p>
-            <p className="text-xs text-slate-500 truncate font-mono-tabular mt-0.5">
-              {parentShareUrl}
-            </p>
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 no-print">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-900">
+                Pautan Khas Semakan Ibu Bapa (WhatsApp / Telegram Sekolah)
+              </p>
+              <p className="text-xs text-slate-500 truncate font-mono-tabular mt-0.5">
+                {parentShareUrl}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Pautan Disalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin Pautan Ibu Bapa</span>
+                </>
+              )}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleCopyShareLink}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {copiedLink ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Pautan Disalin</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" />
-                <span>Salin Pautan Ibu Bapa</span>
-              </>
-            )}
-          </button>
+          {backendMode !== 'gas' ? (
+            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 leading-relaxed">
+              Peringatan: Aplikasi kini menggunakan pangkalan data pelayan tempatan. Untuk memastikan ibu bapa yang membuka pautan di telefon, tablet atau komputer lain menerima nama sekolah, logo sekolah dan data murid sebenar secara automatik, aktifkan sambungan Google Apps Script (GAS) di menu <strong>Tetapan &amp; GAS</strong> dan klik <strong>Simpan Profil Sekolah</strong>.
+            </p>
+          ) : (
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              Pautan ini menggunakan URL aplikasi terbitan bersama sambungan Google Sheets sekolah supaya nama sekolah, logo dan rekod anak dipaparkan tepat pada telefon, tablet dan komputer lain.
+            </p>
+          )}
         </div>
       )}
 

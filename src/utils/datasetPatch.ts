@@ -1,0 +1,372 @@
+import {
+  AhliJawatan,
+  EkokuDataset,
+  KategoriUnit,
+  KATEGORI_UNIT_LIST,
+  LaporanOPR,
+  RekodKehadiran,
+  SchoolProfile,
+  UnitCatalogItem,
+} from '../types/ekoku';
+import {
+  normalizeKategoriUnit,
+  normalizeStudentIc,
+  normalizeTahunLabel,
+  normalizeUnitKey,
+} from './unitCatalog';
+
+const DEFAULT_PROFILE_SNAPSHOT: SchoolProfile = {
+  schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
+  schoolCode: 'BBA8201',
+  schoolLogo: '',
+  ts25Logo: '',
+};
+
+function upsertUnitInList(
+  units: UnitCatalogItem[] | undefined,
+  unitName?: string,
+  kategori?: string
+): UnitCatalogItem[] {
+  const list = [...(units || [])];
+  const cleanName = String(unitName || '').trim().replace(/\s+/g, ' ');
+  const normKat = normalizeKategoriUnit(kategori);
+  if (
+    !cleanName ||
+    !normKat ||
+    cleanName === 'Semua Unit (Perhimpunan Sekolah)' ||
+    cleanName.toLowerCase().startsWith('peringkat ')
+  ) {
+    return list;
+  }
+  const key = normalizeUnitKey(cleanName);
+  const idx = list.findIndex((u) => normalizeUnitKey(u.name) === key);
+  if (idx !== -1) {
+    list[idx] = { name: cleanName, type: normKat };
+  } else {
+    list.push({ name: cleanName, type: normKat });
+  }
+  const order = new Map<KategoriUnit, number>(
+    KATEGORI_UNIT_LIST.map((cat, i) => [cat, i])
+  );
+  return list.sort((a, b) => {
+    const d = (order.get(a.type) ?? 99) - (order.get(b.type) ?? 99);
+    return d !== 0 ? d : a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' });
+  });
+}
+
+export function applyDatasetMutation(
+  prev: EkokuDataset,
+  action: string,
+  rawData: unknown,
+  response?: Record<string, unknown>
+): EkokuDataset {
+  const data = (rawData || {}) as Record<string, any>;
+
+  if (action === 'SAVE_SCHOOL_PROFILE') {
+    const saved = (response?.schoolProfile as SchoolProfile | undefined) || (data as SchoolProfile);
+    return {
+      ...prev,
+      schoolProfile: {
+        schoolName: saved.schoolName || prev.schoolProfile?.schoolName || DEFAULT_PROFILE_SNAPSHOT.schoolName,
+        schoolCode: saved.schoolCode || prev.schoolProfile?.schoolCode || DEFAULT_PROFILE_SNAPSHOT.schoolCode,
+        schoolLogo: saved.schoolLogo ?? prev.schoolProfile?.schoolLogo ?? '',
+        ts25Logo: saved.ts25Logo ?? prev.schoolProfile?.ts25Logo ?? '',
+      },
+    };
+  }
+
+  if (action === 'SUBMIT_REPORT') {
+    const imgUrls = Array.isArray(response?.imageUrls)
+      ? (response?.imageUrls as string[])
+      : Array.isArray(data.customImages)
+        ? (data.customImages as string[])
+        : ['', '', '', '', '', ''];
+    const rep: LaporanOPR = {
+      id: Number(data.id) || Date.now(),
+      reportCategory: data.reportCategory || 'Laporan Perjumpaan Mingguan',
+      type: String(data.type || ''),
+      unit: String(data.unit || ''),
+      week: String(data.week || ''),
+      date: String(data.date || ''),
+      attendance: String(data.attendance || '-'),
+      participantCount: data.participantCount ? String(data.participantCount) : undefined,
+      achievement: data.achievement ? String(data.achievement) : undefined,
+      pikebm: String(data.pikebm || '-'),
+      kbat: String(data.kbat || '-'),
+      title: String(data.title || ''),
+      summary: String(data.summary || ''),
+      impact: String(data.impact || ''),
+      teacher: String(data.teacher || ''),
+      status: String(data.status || 'Menunggu Pengesahan'),
+      verifiedBy: String(data.verifiedBy || ''),
+      verifiedDate: String(data.verifiedDate || ''),
+      customImages: imgUrls,
+    };
+    const nextReports = [rep, ...prev.reports.filter((r) => r.id !== rep.id)];
+    const nextUnits =
+      rep.reportCategory !== 'Laporan Pertandingan / Program'
+        ? upsertUnitInList(prev.units, rep.unit, rep.type)
+        : prev.units;
+    return { ...prev, reports: nextReports, units: nextUnits };
+  }
+
+  if (action === 'VERIFY_REPORT') {
+    return {
+      ...prev,
+      reports: prev.reports.map((r) =>
+        String(r.id) === String(data.id)
+          ? {
+              ...r,
+              status: 'Disahkan',
+              verifiedBy: String(data.verifiedBy || 'GPK Kokurikulum'),
+              verifiedDate: String(data.verifiedDate || new Date().toISOString().slice(0, 10)),
+            }
+          : r
+      ),
+    };
+  }
+
+  if (action === 'ADD_TAKWIM') {
+    const newId = Number(response?.id || data.id) || Date.now();
+    const nextTakwim = [
+      ...prev.takwim,
+      {
+        id: newId,
+        date: String(data.date || ''),
+        title: String(data.title || ''),
+        cat: String(data.cat || ''),
+        status: String(data.status || 'Dirancang'),
+        linkedId: data.linkedId ? Number(data.linkedId) : null,
+      },
+    ].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    return { ...prev, takwim: nextTakwim };
+  }
+
+  if (action === 'UPDATE_TAKWIM_STATUS') {
+    return {
+      ...prev,
+      takwim: prev.takwim.map((item) => {
+        const matchById = data.id != null && item.id != null && String(item.id) === String(data.id);
+        const matchByKey = item.date === String(data.date || '') && item.title === String(data.title || '');
+        return matchById || matchByKey
+          ? { ...item, status: String(data.status || 'Dirancang') }
+          : item;
+      }),
+    };
+  }
+
+  if (action === 'UPLOAD_CARTA') {
+    const fileUrl = String(response?.fileUrl || data.fileData || '');
+    const updatedAt = String(response?.updatedAt || new Date().toLocaleDateString('ms-MY'));
+    const cleanUnit = String(data.unit || '');
+    const nextRow = {
+      unit: cleanUnit,
+      fileUrl,
+      fileName: String(data.fileName || 'Carta'),
+      updatedAt,
+    };
+    const unitKey = normalizeUnitKey(cleanUnit);
+    const exists = prev.carta.some((c) => normalizeUnitKey(c.unit) === unitKey);
+    const nextCarta = exists
+      ? prev.carta.map((c) => (normalizeUnitKey(c.unit) === unitKey ? nextRow : c))
+      : [...prev.carta, nextRow];
+    return { ...prev, carta: nextCarta };
+  }
+
+  if (action === 'SAVE_SILIBUS') {
+    const cleanUnit = String(data.unit || '');
+    const unitKey = normalizeUnitKey(cleanUnit);
+    const existingPdf =
+      prev.silibus.find((s) => normalizeUnitKey(s.unit) === unitKey && s.pdfUrl)?.pdfUrl || '';
+    const pdfUrl = String(response?.pdfUrl || existingPdf || '');
+    const kept = prev.silibus.filter((s) => normalizeUnitKey(s.unit) !== unitKey);
+    const topics = Array.isArray(data.topics) ? data.topics : [];
+    const added = topics.map((t: any) => ({
+      unit: cleanUnit,
+      week: String(t.week || ''),
+      topic: String(t.topic || ''),
+      skill: String(t.skill || ''),
+      done: Boolean(t.done),
+      pdfUrl,
+    }));
+    return { ...prev, silibus: [...kept, ...added] };
+  }
+
+  if (action === 'SAVE_MEMBER' || action === 'SAVE_MEMBERS_BATCH') {
+    const list = action === 'SAVE_MEMBERS_BATCH' ? (Array.isArray(rawData) ? rawData : []) : [data];
+    const nextAhli: AhliJawatan[] = [...prev.ahli];
+    const indexMap = new Map<string, number>();
+    nextAhli.forEach((a, i) => {
+      const sid = normalizeStudentIc(a.noIc || a.studentId).toLowerCase();
+      const uk = normalizeUnitKey(a.unit);
+      if (sid && uk) indexMap.set(`${sid}||${uk}`, i);
+    });
+
+    let nextUnits = prev.units;
+    for (const item of list as Array<Record<string, any>>) {
+      if (!item?.name || !item?.unit) continue;
+      const cleanIc = normalizeStudentIc(item.noIc);
+      const cleanSid = normalizeStudentIc(item.studentId);
+      const targetId = cleanIc || cleanSid;
+      if (!targetId) continue;
+      const cleanUnit = String(item.unit).trim().replace(/\s+/g, ' ');
+      const unitKey = normalizeUnitKey(cleanUnit);
+      const mapKey = `${targetId.toLowerCase()}||${unitKey}`;
+      let idx = indexMap.get(mapKey) ?? -1;
+      if (idx === -1 && cleanSid && cleanSid.toLowerCase() !== targetId.toLowerCase()) {
+        const legacyKey = `${cleanSid.toLowerCase()}||${unitKey}`;
+        idx = indexMap.get(legacyKey) ?? -1;
+        if (idx !== -1) {
+          indexMap.delete(legacyKey);
+          indexMap.set(mapKey, idx);
+        }
+      }
+      const kelasVal = String(item.kelas || '').trim();
+      const kategoriVal = item.kategori
+        ? String(item.kategori).trim()
+        : idx !== -1
+          ? nextAhli[idx].kategori
+          : undefined;
+      const rec: AhliJawatan = {
+        studentId: targetId,
+        noIc: targetId,
+        name: String(item.name).trim(),
+        tahun: normalizeTahunLabel(item.tahun, kelasVal),
+        kelas: kelasVal,
+        kategori: kategoriVal,
+        unit: cleanUnit,
+        jawatan: String(item.jawatan || 'Ahli Biasa').trim(),
+        skorJawatan: Number(item.skorJawatan || 2),
+        jantina: item.jantina ? String(item.jantina).trim() : undefined,
+      };
+      if (idx !== -1) {
+        nextAhli[idx] = rec;
+      } else {
+        indexMap.set(mapKey, nextAhli.length);
+        nextAhli.push(rec);
+      }
+      if (rec.unit && rec.kategori) {
+        nextUnits = upsertUnitInList(nextUnits, rec.unit, rec.kategori);
+      }
+    }
+    return { ...prev, ahli: nextAhli, units: nextUnits };
+  }
+
+  if (action === 'DELETE_STUDENT' || action === 'DELETE_MEMBER') {
+    const targetId = normalizeStudentIc(data.studentId).toLowerCase();
+    const targetUnit = action === 'DELETE_MEMBER' ? normalizeUnitKey(data.unit) : '';
+    const nextAhli = prev.ahli.filter((a) => {
+      const rid = normalizeStudentIc(a.studentId).toLowerCase();
+      const ric = normalizeStudentIc(a.noIc).toLowerCase();
+      const matchStudent = rid === targetId || (Boolean(ric) && ric === targetId);
+      if (targetUnit) {
+        return !(matchStudent && normalizeUnitKey(a.unit) === targetUnit);
+      }
+      return !matchStudent;
+    });
+    return { ...prev, ahli: nextAhli };
+  }
+
+  if (action === 'SAVE_ATTENDANCE') {
+    const cleanUnit = String(data.unit || '').trim().replace(/\s+/g, ' ');
+    const cleanWeek = String(data.week || '').trim();
+    const unitKey = normalizeUnitKey(cleanUnit);
+    const weekKey = cleanWeek.toLowerCase();
+    const rec: RekodKehadiran = {
+      unit: cleanUnit,
+      week: cleanWeek,
+      date: String(data.date || ''),
+      totalAhli: Number(data.totalAhli || 0),
+      totalHadir: Number(data.totalHadir || 0),
+      absentIds: Array.isArray(data.absentIds)
+        ? data.absentIds.map((id: unknown) => normalizeStudentIc(id as string)).filter(Boolean)
+        : [],
+      absentNames: Array.isArray(data.absentNames)
+        ? data.absentNames.join(', ')
+        : String(data.absentNames || ''),
+    };
+    const idx = prev.kehadiran.findIndex(
+      (k) =>
+        normalizeUnitKey(k.unit) === unitKey &&
+        String(k.week || '').trim().toLowerCase() === weekKey
+    );
+    const nextKehadiran = [...prev.kehadiran];
+    if (idx !== -1) nextKehadiran[idx] = rec;
+    else nextKehadiran.push(rec);
+    return { ...prev, kehadiran: nextKehadiran };
+  }
+
+  if (action === 'SAVE_UNIT') {
+    return { ...prev, units: upsertUnitInList(prev.units, data.name, data.type) };
+  }
+
+  if (action === 'SAVE_UNITS') {
+    const items = Array.isArray(rawData) ? rawData : [];
+    let nextUnits = prev.units;
+    for (const u of items as Array<{ name?: string; type?: string }>) {
+      nextUnits = upsertUnitInList(nextUnits, u.name, u.type);
+    }
+    return { ...prev, units: nextUnits };
+  }
+
+  if (action === 'UPDATE_UNIT') {
+    const oldKey = normalizeUnitKey(data.oldName);
+    const newName = String(data.name || '').trim().replace(/\s+/g, ' ');
+    const newType = normalizeKategoriUnit(data.type) || 'Kelab & Persatuan';
+    const nextUnits = upsertUnitInList(
+      (prev.units || []).filter((u) => normalizeUnitKey(u.name) !== oldKey),
+      newName,
+      newType
+    );
+    return {
+      ...prev,
+      units: nextUnits,
+      ahli: prev.ahli.map((a) =>
+        normalizeUnitKey(a.unit) === oldKey ? { ...a, unit: newName, kategori: newType } : a
+      ),
+      kehadiran: prev.kehadiran.map((k) =>
+        normalizeUnitKey(k.unit) === oldKey ? { ...k, unit: newName } : k
+      ),
+      reports: prev.reports.map((r) =>
+        r.reportCategory !== 'Laporan Pertandingan / Program' && normalizeUnitKey(r.unit) === oldKey
+          ? { ...r, unit: newName, type: newType }
+          : r
+      ),
+      silibus: prev.silibus.map((s) =>
+        normalizeUnitKey(s.unit) === oldKey ? { ...s, unit: newName } : s
+      ),
+      carta: prev.carta.map((c) =>
+        normalizeUnitKey(c.unit) === oldKey ? { ...c, unit: newName } : c
+      ),
+    };
+  }
+
+  if (action === 'DELETE_UNIT') {
+    const targetKey = normalizeUnitKey(data.name);
+    return {
+      ...prev,
+      units: (prev.units || []).filter((u) => normalizeUnitKey(u.name) !== targetKey),
+    };
+  }
+
+  if (action === 'CLEAR_UNITS') {
+    return { ...prev, units: [] };
+  }
+
+  if (action === 'CLEAR_ALL_DATA') {
+    const keepSchool = data.keepSchoolProfile !== false;
+    return {
+      ...prev,
+      schoolProfile: keepSchool ? prev.schoolProfile : { ...DEFAULT_PROFILE_SNAPSHOT },
+      units: [],
+      reports: [],
+      takwim: [],
+      silibus: [],
+      carta: [],
+      ahli: [],
+      kehadiran: [],
+    };
+  }
+
+  return prev;
+}

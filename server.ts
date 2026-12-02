@@ -16,6 +16,10 @@ interface DatabaseState {
     schoolLogo: string;
     ts25Logo: string;
   };
+  gasConfig?: {
+    mode: 'local' | 'gas';
+    gasUrl: string;
+  };
   units?: Array<{
     name: string;
     type: string;
@@ -335,6 +339,30 @@ function saveBase64Local(base64Data: string, fileName: string): string {
   return `/uploads/${safeName}`;
 }
 
+function inlineLocalUploadLogo(rawLogo?: string): string {
+  const trimmed = String(rawLogo || '').trim();
+  if (!trimmed.startsWith('/uploads/')) return trimmed;
+  try {
+    const fileName = path.basename(trimmed);
+    const fullPath = path.join(UPLOADS_DIR, fileName);
+    if (!fs.existsSync(fullPath)) return trimmed;
+    const buf = fs.readFileSync(fullPath);
+    if (buf.length > 200000) return trimmed;
+    const ext = path.extname(fileName).toLowerCase();
+    const mime =
+      ext === '.png'
+        ? 'image/png'
+        : ext === '.webp'
+          ? 'image/webp'
+          : ext === '.svg'
+            ? 'image/svg+xml'
+            : 'image/jpeg';
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch {
+    return trimmed;
+  }
+}
+
 async function startServer() {
   ensureStorage();
   const app = express();
@@ -346,7 +374,23 @@ async function startServer() {
   app.get('/api/ekoku', (_req, res) => {
     try {
       const db = readDb();
-      if (normalizeDbStudentIdsServer(db)) {
+      let dirty = normalizeDbStudentIdsServer(db);
+      if (db.schoolProfile) {
+        const nextSchoolLogo = inlineLocalUploadLogo(db.schoolProfile.schoolLogo);
+        const nextTs25Logo = inlineLocalUploadLogo(db.schoolProfile.ts25Logo);
+        if (
+          nextSchoolLogo !== db.schoolProfile.schoolLogo ||
+          nextTs25Logo !== db.schoolProfile.ts25Logo
+        ) {
+          db.schoolProfile = {
+            ...db.schoolProfile,
+            schoolLogo: nextSchoolLogo,
+            ts25Logo: nextTs25Logo,
+          };
+          dirty = true;
+        }
+      }
+      if (dirty) {
         writeDb(db);
       }
       res.setHeader('Cache-Control', 'no-store');
@@ -358,6 +402,7 @@ async function startServer() {
           schoolLogo: '',
           ts25Logo: '',
         },
+        gasConfig: db.gasConfig,
         units: Array.isArray(db.units) ? db.units : [],
         reports: [...db.reports].sort((a, b) => b.id - a.id),
         takwim: db.takwim,
@@ -536,14 +581,16 @@ async function startServer() {
 
       if (action === 'SAVE_SCHOOL_PROFILE') {
         const sp = data || {};
+        const rawSchoolLogo = String(sp.schoolLogo || '');
+        const rawTs25Logo = String(sp.ts25Logo || '');
         const schoolLogo =
-          sp.schoolLogo && String(sp.schoolLogo).startsWith('data:')
-            ? saveBase64Local(String(sp.schoolLogo), 'logo_sekolah')
-            : String(sp.schoolLogo || '');
+          rawSchoolLogo.startsWith('data:') && rawSchoolLogo.length > 150000
+            ? saveBase64Local(rawSchoolLogo, 'logo_sekolah')
+            : inlineLocalUploadLogo(rawSchoolLogo);
         const ts25Logo =
-          sp.ts25Logo && String(sp.ts25Logo).startsWith('data:')
-            ? saveBase64Local(String(sp.ts25Logo), 'logo_ts25')
-            : String(sp.ts25Logo || '');
+          rawTs25Logo.startsWith('data:') && rawTs25Logo.length > 150000
+            ? saveBase64Local(rawTs25Logo, 'logo_ts25')
+            : inlineLocalUploadLogo(rawTs25Logo);
         db.schoolProfile = {
           schoolName: String(sp.schoolName || ''),
           schoolCode: String(sp.schoolCode || ''),
@@ -555,6 +602,22 @@ async function startServer() {
           status: 'success',
           schoolProfile: db.schoolProfile,
           message: 'Profil sekolah berjaya disimpan.',
+        });
+        return;
+      }
+
+      if (action === 'SAVE_GAS_CONFIG') {
+        const nextUrl = String(data?.gasUrl || '').trim();
+        const nextMode = data?.mode === 'gas' && nextUrl ? 'gas' : 'local';
+        db.gasConfig = {
+          mode: nextMode,
+          gasUrl: nextUrl,
+        };
+        writeDb(db);
+        res.json({
+          status: 'success',
+          gasConfig: db.gasConfig,
+          message: 'Konfigurasi sambungan GAS pelayan dikemas kini.',
         });
         return;
       }
@@ -893,12 +956,22 @@ async function startServer() {
         res.status(400).json({ status: 'error', message: 'URL GAS tidak sah.' });
         return;
       }
-      const upstream = await fetch(targetUrl, { redirect: 'follow', cache: 'no-store' });
+      const upstream = await fetch(targetUrl, {
+        redirect: 'follow',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(45000),
+      });
       const text = await upstream.text();
       res.setHeader('Cache-Control', 'no-store');
       res.type('application/json').send(text);
     } catch (err) {
-      res.status(502).json({ status: 'error', message: `Gagal menghubungi GAS: ${String(err)}` });
+      const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+      res.status(isTimeout ? 504 : 502).json({
+        status: 'error',
+        message: isTimeout
+          ? 'Sambungan GAS tamat masa (sibuk). Sila cuba sebentar lagi.'
+          : `Gagal menghubungi GAS: ${String(err)}`,
+      });
     }
   });
 
@@ -914,11 +987,18 @@ async function startServer() {
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload),
         redirect: 'follow',
+        signal: AbortSignal.timeout(45000),
       });
       const text = await upstream.text();
       res.type('application/json').send(text);
     } catch (err) {
-      res.status(502).json({ status: 'error', message: `Gagal menghantar ke GAS: ${String(err)}` });
+      const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+      res.status(isTimeout ? 504 : 502).json({
+        status: 'error',
+        message: isTimeout
+          ? 'Penghantaran ke GAS tamat masa (ramai pengguna serentak). Sila cuba semula.'
+          : `Gagal menghantar ke GAS: ${String(err)}`,
+      });
     }
   });
 

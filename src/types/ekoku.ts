@@ -127,6 +127,10 @@ export interface EkokuDataset {
   status: 'success' | 'error';
   message?: string;
   schoolProfile?: SchoolProfile;
+  gasConfig?: {
+    mode: 'local' | 'gas';
+    gasUrl?: string;
+  };
   units?: UnitCatalogItem[];
   reports: LaporanOPR[];
   takwim: TakwimItem[];
