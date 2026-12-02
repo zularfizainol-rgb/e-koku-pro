@@ -1,0 +1,623 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  AlertCircle,
+  Database,
+  Cloud,
+  RefreshCw,
+  Building2,
+  Upload,
+  Trash2,
+  Copy,
+  Check,
+  Users,
+  Save,
+} from 'lucide-react';
+import {
+  BackendMode,
+  DEFAULT_SCHOOL_PROFILE,
+  getBackendMode,
+  getSavedGasUrl,
+  saveGasUrl,
+  saveSchoolProfile,
+  setBackendMode,
+  testGasConnection,
+} from '../services/ekokuApi';
+import { SchoolProfile } from '../types/ekoku';
+import { compressImageToBase64 } from '../utils/imageCompress';
+
+interface SettingsGasViewProps {
+  schoolProfile?: SchoolProfile;
+  onConfigUpdated: () => Promise<void>;
+}
+
+const SHEET_SCHEMA = [
+  {
+    sheet: 'Laporan_OPR',
+    columns:
+      'id, type, unit, week, date, attendance, pikebm, kbat, title, summary, impact, teacher, status, verifiedBy, verifiedDate, img1..img6',
+    desc: 'Rekod laporan OPR serta pautan 6 gambar di Google Drive.',
+  },
+  {
+    sheet: 'Takwim_Koku',
+    columns: 'id, date, title, cat, status, linkedId',
+    desc: 'Jadual aktiviti tahunan dan pautan silang laporan OPR.',
+  },
+  {
+    sheet: 'Silibus_Unit',
+    columns: 'unit, week, topic, skill, done, pdfUrl',
+    desc: 'Rancangan tahunan 12 minggu dan dokumen silibus PDF.',
+  },
+  {
+    sheet: 'Carta_Unit',
+    columns: 'unit, fileUrl, fileName, updatedAt',
+    desc: 'Carta organisasi unit beruniform, kelab, sukan dan rumah sukan.',
+  },
+  {
+    sheet: 'Ahli_Jawatan',
+    columns: 'studentId, name, tahun, kelas, unit, jawatan, skorJawatan',
+    desc: 'Daftar ahli murid dan pemberatan markah jawatan PAJSK.',
+  },
+  {
+    sheet: 'Rekod_Kehadiran',
+    columns: 'unit, week, date, totalAhli, totalHadir, absentIds, absentNames',
+    desc: 'Kaedah Exception Logging (1 baris bagi setiap perjumpaan).',
+  },
+];
+
+export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
+  schoolProfile,
+  onConfigUpdated,
+}) => {
+  // School profile state
+  const [schoolName, setSchoolName] = useState(
+    schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName
+  );
+  const [schoolCode, setSchoolCode] = useState(
+    schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode
+  );
+  const [schoolLogo, setSchoolLogo] = useState(schoolProfile?.schoolLogo || '');
+  const [ts25Logo, setTs25Logo] = useState(schoolProfile?.ts25Logo || '');
+  const [savingSchool, setSavingSchool] = useState(false);
+  const [schoolFeedback, setSchoolFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // GAS & mode state
+  const [mode, setMode] = useState<BackendMode>(getBackendMode());
+  const [gasUrl, setGasUrl] = useState<string>(getSavedGasUrl());
+  const [testing, setTesting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [copiedLink, setCopiedLink] = useState<'app' | 'gas' | null>(null);
+
+  const baseAppUrl =
+    typeof window !== 'undefined' ? window.location.origin : '';
+  const teacherDirectUrl = `${baseAppUrl}/?role=guru`;
+  const teacherGasUrl = gasUrl.trim()
+    ? `${baseAppUrl}/?role=guru&gas=${encodeURIComponent(gasUrl.trim())}`
+    : '';
+
+  async function handleLogoUpload(
+    target: 'school' | 'ts25',
+    file?: File | null
+  ) {
+    if (!file) return;
+    setSchoolFeedback(null);
+    try {
+      const compressed = await compressImageToBase64(file, 480, 0.85);
+      if (target === 'school') setSchoolLogo(compressed);
+      else setTs25Logo(compressed);
+    } catch (err) {
+      setSchoolFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memproses fail logo.',
+      });
+    }
+  }
+
+  async function handleSaveSchoolProfile(e: React.FormEvent) {
+    e.preventDefault();
+    setSchoolFeedback(null);
+    setSavingSchool(true);
+    try {
+      await saveSchoolProfile({
+        schoolName: schoolName.trim(),
+        schoolCode: schoolCode.trim().toUpperCase(),
+        schoolLogo,
+        ts25Logo,
+      });
+      await onConfigUpdated();
+      setSchoolFeedback({
+        type: 'success',
+        text: 'Maklumat sekolah, kod sekolah dan logo berjaya disimpan.',
+      });
+    } catch (err) {
+      setSchoolFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan profil sekolah.',
+      });
+    } finally {
+      setSavingSchool(false);
+    }
+  }
+
+  async function handleTestAndSave(activateGas: boolean) {
+    setFeedback(null);
+    if (activateGas) {
+      if (!gasUrl.trim()) {
+        setFeedback({
+          type: 'error',
+          text: 'Sila masukkan URL Web App Google Apps Script terlebih dahulu.',
+        });
+        return;
+      }
+      setTesting(true);
+      try {
+        const res = await testGasConnection(gasUrl);
+        saveGasUrl(gasUrl);
+        setBackendMode('gas');
+        setMode('gas');
+        setFeedback({
+          type: 'success',
+          text: `Sambungan GAS berjaya! (${res.reports.length} laporan OPR, ${res.ahli.length} ahli PAJSK disegerakkan.)`,
+        });
+        await onConfigUpdated();
+      } catch (err) {
+        setFeedback({
+          type: 'error',
+          text:
+            err instanceof Error
+              ? err.message
+              : 'Gagal menyambung ke Google Apps Script.',
+        });
+      } finally {
+        setTesting(false);
+      }
+    } else {
+      saveGasUrl(gasUrl);
+      setBackendMode('local');
+      setMode('local');
+      setFeedback({
+        type: 'success',
+        text: 'Bertukar kepada Pangkalan Data Pelayan Aplikasi terbina dalam.',
+      });
+      await onConfigUpdated();
+    }
+  }
+
+  async function handleCopy(url: string, kind: 'app' | 'gas') {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(kind);
+      setTimeout(() => setCopiedLink(null), 2500);
+    } catch {
+      // Clipboard fallback ignored cleanly
+    }
+  }
+
+  return (
+    <div className="space-y-6 max-w-4xl">
+      <div>
+        <h1 className="text-2xl font-bold text-slate-900">
+          Tetapan Sekolah, Perkongsian Guru & Integrasi GAS
+        </h1>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Kemas kini identiti sekolah (untuk kepala surat OPR & bar sisi), pautan perkongsian guru serentak, serta pangkalan data Google Apps Script.
+        </p>
+      </div>
+
+      {/* SECTION 1: Profil Sekolah, Kod Sekolah, Logo Sekolah & Logo TS25 */}
+      <form
+        onSubmit={handleSaveSchoolProfile}
+        className="bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Building2 className="w-5 h-5 text-[#0F3D5E]" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Profil Sekolah & Identiti TS25
+              </h2>
+              <p className="text-xs text-slate-500">
+                Dipaparkan pada bar sisi aplikasi dan kepala surat cetakan Laporan OPR (A4).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {schoolFeedback && (
+          <div
+            className={`flex items-start gap-2.5 p-3.5 rounded-lg border text-xs font-medium ${
+              schoolFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            {schoolFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            )}
+            <span>{schoolFeedback.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Sekolah
+            </label>
+            <input
+              type="text"
+              value={schoolName}
+              onChange={(e) => setSchoolName(e.target.value)}
+              placeholder="cth: Sekolah Kebangsaan Taman Seri Ilmu"
+              required
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Kod Sekolah
+            </label>
+            <input
+              type="text"
+              value={schoolCode}
+              onChange={(e) => setSchoolCode(e.target.value)}
+              placeholder="cth: BBA8201"
+              className="w-full px-3.5 py-2 text-sm font-mono-tabular uppercase border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Logo Sekolah */}
+          <div className="p-4 border border-slate-200 rounded-xl bg-slate-50/70 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800">
+                Logo Sekolah (Lencana)
+              </span>
+              {schoolLogo && (
+                <button
+                  type="button"
+                  onClick={() => setSchoolLogo('')}
+                  className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Padam</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-4">
+              <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                {schoolLogo ? (
+                  <img
+                    src={schoolLogo}
+                    alt="Pratonton Logo Sekolah"
+                    className="w-full h-full object-contain p-1"
+                  />
+                ) : (
+                  <span className="text-[11px] text-slate-400 text-center px-1">
+                    Tiada Logo
+                  </span>
+                )}
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Muat Naik Logo Sekolah</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    handleLogoUpload('school', e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Logo TS25 */}
+          <div className="p-4 border border-slate-200 rounded-xl bg-slate-50/70 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800">
+                Logo TS25 (Sekolah Transformasi)
+              </span>
+              {ts25Logo && (
+                <button
+                  type="button"
+                  onClick={() => setTs25Logo('')}
+                  className="inline-flex items-center gap-1 text-xs text-red-600 hover:underline cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Padam</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-4">
+              <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+                {ts25Logo ? (
+                  <img
+                    src={ts25Logo}
+                    alt="Pratonton Logo TS25"
+                    className="w-full h-full object-contain p-1"
+                  />
+                ) : (
+                  <span className="text-[11px] text-slate-400 text-center px-1">
+                    Tiada Logo
+                  </span>
+                )}
+              </div>
+
+              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Muat Naik Logo TS25</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => {
+                    handleLogoUpload('ts25', e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end pt-1">
+          <button
+            type="submit"
+            disabled={savingSchool}
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{savingSchool ? 'Menyimpan...' : 'Simpan Profil Sekolah'}</span>
+          </button>
+        </div>
+      </form>
+
+      {/* SECTION 2: Panduan & Pautan Perkongsian Ramai Guru Serentak */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex items-center gap-2">
+          <Users className="w-5 h-5 text-[#0F3D5E]" />
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              Perkongsian Kepada Guru (Akses & Pengisian Serentak)
+            </h2>
+            <p className="text-xs text-slate-500">
+              Semua guru penasihat boleh membuka pautan di bawah secara serentak dari telefon atau komputer untuk menghantar Laporan OPR dan kehadiran.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+            <p className="font-semibold text-slate-900">
+              Pilihan 1: Pautan Terus Pelayan Aplikasi (Disyorkan)
+            </p>
+            <p className="text-slate-600 leading-relaxed">
+              Kongsi pautan aplikasi yang diterbitkan (Shared App URL) kepada kumpulan Telegram/WhatsApp guru. Data disimpan secara berpusat di pelayan tanpa perlu tetapan peranti individu.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={teacherDirectUrl}
+                className="flex-1 px-2.5 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-md text-slate-700"
+              />
+              <button
+                type="button"
+                onClick={() => handleCopy(teacherDirectUrl, 'app')}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F3D5E] rounded-md hover:bg-[#0B2E47] whitespace-nowrap cursor-pointer"
+              >
+                {copiedLink === 'app' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Disalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5">
+            <p className="font-semibold text-slate-900">
+              Pilihan 2: Pautan Auto-GAS (Google Sheets Sekolah)
+            </p>
+            <p className="text-slate-600 leading-relaxed">
+              Jika menggunakan Google Sheets & Drive sekolah, aktifkan URL GAS di bawah dan kongsi pautan Auto-GAS ini supaya pelayar guru terus bersambung secara automatik.
+            </p>
+            {teacherGasUrl ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  readOnly
+                  value={teacherGasUrl}
+                  className="flex-1 px-2.5 py-1.5 text-xs font-mono-tabular bg-white border border-slate-200 rounded-md text-slate-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleCopy(teacherGasUrl, 'gas')}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 rounded-md hover:bg-emerald-800 whitespace-nowrap cursor-pointer"
+                >
+                  {copiedLink === 'gas' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Disalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <p className="text-[11px] text-amber-700 font-medium">
+                Masukkan URL Web App GAS di bawah terlebih dahulu untuk menjana pautan Auto-GAS guru.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Mode Switcher */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <button
+          type="button"
+          onClick={() => handleTestAndSave(false)}
+          className={`text-left p-5 rounded-xl border transition-colors cursor-pointer ${
+            mode === 'local'
+              ? 'bg-white border-[#0F3D5E] ring-1 ring-[#0F3D5E]'
+              : 'bg-white border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Database className="w-4 h-4 text-[#0F3D5E]" />
+              <span>Mod Pelayan Aplikasi (Terbina Dalam)</span>
+            </div>
+            {mode === 'local' && (
+              <span className="text-xs font-semibold text-[#0F3D5E]">Aktif</span>
+            )}
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Menyimpan semua rekod OPR, gambar, profil sekolah, takwim, silibus, ahli PAJSK dan kehadiran secara berpusat pada pelayan aplikasi ini untuk kegunaan ramai guru serentak.
+          </p>
+        </button>
+
+        <div
+          className={`text-left p-5 rounded-xl border transition-colors ${
+            mode === 'gas'
+              ? 'bg-white border-[#0F3D5E] ring-1 ring-[#0F3D5E]'
+              : 'bg-white border-slate-200'
+          }`}
+        >
+          <div className="flex items-center justify-between mb-2">
+            <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-900">
+              <Cloud className="w-4 h-4 text-emerald-700" />
+              <span>Mod Awan Google Apps Script (Live GAS)</span>
+            </div>
+            {mode === 'gas' && (
+              <span className="text-xs font-semibold text-emerald-700">Aktif</span>
+            )}
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            Menghantar dan menarik data secara langsung ke Google Sheets (`PANGKALAN_DATA_EKOKU_PRO_2026`) serta Google Drive (`ARKIB_FAIL_EKOKU_PRO_2026`) melalui Web App GAS anda.
+          </p>
+        </div>
+      </div>
+
+      {/* GAS URL Form */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <h2 className="text-base font-semibold text-slate-900">
+          Konfigurasi URL Web App Google Apps Script
+        </h2>
+
+        {feedback && (
+          <div
+            className={`flex items-start gap-2.5 p-3.5 rounded-lg border text-xs font-medium ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+            URL Deployment Web App (`doGet` & `doPost`)
+          </label>
+          <input
+            type="url"
+            value={gasUrl}
+            onChange={(e) => setGasUrl(e.target.value)}
+            placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+            className="w-full px-3.5 py-2.5 text-sm font-mono-tabular border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+          />
+          <p className="text-xs text-slate-500 mt-1.5">
+            Deploy sebagai <span className="font-medium text-slate-700">Web App</span> (*Execute as: Me*, *Who has access: Anyone*). Gunakan <code className="font-mono-tabular">LockService.getScriptLock().waitLock(30000)</code> dalam <code className="font-mono-tabular">doPost(e)</code> untuk keselamatan pengisian serentak.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button
+            type="button"
+            disabled={testing}
+            onClick={() => handleTestAndSave(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${testing ? 'animate-spin' : ''}`} />
+            <span>
+              {testing ? 'Menguji Sambungan...' : 'Uji & Aktifkan Sambungan GAS'}
+            </span>
+          </button>
+
+          {mode === 'gas' && (
+            <button
+              type="button"
+              onClick={() => handleTestAndSave(false)}
+              className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              Kembali ke Mod Pelayan Aplikasi
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Schema Reference */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200">
+          <h2 className="text-base font-semibold text-slate-900">
+            Pemetaan Struktur Jadual Pangkalan Data
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Diselaraskan sepenuhnya dengan enjin Google Apps Script `DB_CONFIG.SHEETS`.
+          </p>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {SHEET_SCHEMA.map((item) => (
+            <div
+              key={item.sheet}
+              className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+            >
+              <div>
+                <p className="text-sm font-semibold text-slate-900 font-mono-tabular">
+                  {item.sheet}
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">{item.desc}</p>
+              </div>
+              <p className="text-xs font-mono-tabular text-slate-600 sm:text-right max-w-md">
+                {item.columns}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

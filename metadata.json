@@ -1,0 +1,6 @@
+{
+  "name": "Sistem e-Koku Pro 2026",
+  "description": "Sistem Pengurusan Kokurikulum Sekolah Bersepadu — Laporan OPR, Takwim, Silibus 12-Minggu, Carta Organisasi, PAJSK dan Rekod Kehadiran Mingguan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,491 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  BookOpen,
+  Calendar,
+  Cloud,
+  FileSpreadsheet,
+  FileText,
+  LayoutDashboard,
+  Menu,
+  RefreshCw,
+  UserSearch,
+  Users,
+  X,
+} from 'lucide-react';
+import { EkokuDataset, LaporanOPR, PerananPengguna } from './types/ekoku';
+import {
+  fetchEkokuData,
+  getBackendMode,
+  saveGasUrl,
+  setBackendMode,
+} from './services/ekokuApi';
+import { DashboardView } from './components/DashboardView';
+import { ReportsView } from './components/ReportsView';
+import { AttendancePajskView } from './components/AttendancePajskView';
+import { StudentDataView } from './components/StudentDataView';
+import { TakwimView } from './components/TakwimView';
+import { SilibusCartaView } from './components/SilibusCartaView';
+import { SettingsGasView } from './components/SettingsGasView';
+import { ParentCheckView } from './components/ParentCheckView';
+import { SchoolCrestLogo, Ts25BadgeLogo } from './components/SchoolLogos';
+
+type TabKey =
+  | 'dashboard'
+  | 'reports'
+  | 'students'
+  | 'attendance'
+  | 'parent-check'
+  | 'takwim'
+  | 'silibus'
+  | 'settings';
+
+const NAV_ITEMS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { key: 'reports', label: 'Laporan OPR', icon: FileText },
+  { key: 'students', label: 'Data Murid (Excel)', icon: FileSpreadsheet },
+  { key: 'attendance', label: 'Kehadiran Kokurikulum', icon: Users },
+  { key: 'parent-check', label: 'Semakan Ibu Bapa', icon: UserSearch },
+  { key: 'takwim', label: 'Takwim Koku', icon: Calendar },
+  { key: 'silibus', label: 'Silibus & Carta', icon: BookOpen },
+  { key: 'settings', label: 'Tetapan & GAS', icon: Cloud },
+];
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
+  const [role, setRole] = useState<PerananPengguna>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('role') === 'guru') return 'Guru Penasihat';
+    }
+    return 'GPK / SU Koku';
+  });
+  const [data, setData] = useState<EkokuDataset | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Shared modal triggers for ReportsView
+  const [selectedReport, setSelectedReport] = useState<LaporanOPR | null>(null);
+  const [showNewReportModal, setShowNewReportModal] = useState(false);
+
+  const loadData = useCallback(async (isInitial = false) => {
+    if (isInitial) setLoading(true);
+    else setRefreshing(true);
+    setError('');
+    try {
+      if (isInitial && typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const gasParam = params.get('gas');
+        if (gasParam && gasParam.startsWith('https://script.google.com/')) {
+          saveGasUrl(gasParam);
+          setBackendMode('gas');
+        }
+      }
+      const result = await fetchEkokuData();
+      setData(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat turun data e-Koku.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData(true);
+  }, [loadData]);
+
+  function handleNavigate(tab: TabKey) {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  }
+
+  function handleOpenReport(rep: LaporanOPR) {
+    setSelectedReport(rep);
+    setActiveTab('reports');
+  }
+
+  function handleOpenReportById(id: number) {
+    const found = data?.reports.find((r) => r.id === id) || null;
+    if (found) {
+      setSelectedReport(found);
+      setActiveTab('reports');
+    }
+  }
+
+  const currentNavLabel = NAV_ITEMS.find((n) => n.key === activeTab)?.label || 'Dashboard';
+  const backendMode = getBackendMode();
+  const schoolProfile = data?.schoolProfile;
+  const isParentPortal =
+    typeof window !== 'undefined' &&
+    ['ibubapa', 'parent'].includes(
+      new URLSearchParams(window.location.search).get('role') || ''
+    );
+
+  if (isParentPortal) {
+    return (
+      <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <SchoolCrestLogo
+                src={schoolProfile?.schoolLogo}
+                alt="Logo Sekolah"
+                className="w-8 h-8"
+              />
+              <Ts25BadgeLogo
+                src={schoolProfile?.ts25Logo}
+                alt="Logo TS25"
+                className="w-8 h-8"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="text-sm font-bold text-slate-900 truncate block">
+                {schoolProfile?.schoolName || 'Portal Semakan Kokurikulum'}
+              </span>
+              <span className="text-[11px] text-slate-500 block truncate">
+                Portal Ibu Bapa &amp; Penjaga
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => loadData(false)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Segerak Data</span>
+          </button>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-8 max-w-5xl w-full mx-auto">
+          {error && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+              <p className="text-sm font-medium text-red-800">{error}</p>
+              <button
+                type="button"
+                onClick={() => loadData(false)}
+                className="px-3.5 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-200 rounded-lg hover:bg-red-100/50 self-start sm:self-auto cursor-pointer"
+              >
+                Cuba Semula
+              </button>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-6 animate-pulse max-w-4xl mx-auto">
+              <div className="h-24 bg-white border border-slate-200 rounded-xl" />
+              <div className="h-44 bg-white border border-slate-200 rounded-xl" />
+            </div>
+          ) : data ? (
+            <ParentCheckView
+              ahli={data.ahli}
+              kehadiran={data.kehadiran}
+              schoolProfile={data.schoolProfile}
+              isParentPortal
+            />
+          ) : null}
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0B1528] text-slate-100 border-r border-slate-800 no-print">
+        <div className="px-4 py-4 border-b border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <SchoolCrestLogo
+                src={schoolProfile?.schoolLogo}
+                alt="Logo Sekolah"
+                className="w-9 h-9"
+              />
+              <Ts25BadgeLogo
+                src={schoolProfile?.ts25Logo}
+                alt="Logo TS25"
+                className="w-9 h-9"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="text-xs font-bold leading-snug tracking-tight text-white font-display line-clamp-2 block">
+                {schoolProfile?.schoolName || 'Sistem e-Koku Pro'}
+              </span>
+              <span className="text-[11px] font-medium text-sky-300/90 font-mono-tabular block mt-0.5 truncate">
+                {schoolProfile?.schoolCode ? `${schoolProfile.schoolCode} · ` : ''}
+                e-Koku Pro 2026
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto" aria-label="Navigasi Utama">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleNavigate(item.key)}
+                className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Role & Source Footer */}
+        <div className="p-4 border-t border-slate-800 space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-400 mb-1.5">
+              Peranan Pengguna Aktif
+            </label>
+            <select
+              value={role}
+              onChange={(e) => setRole(e.target.value as PerananPengguna)}
+              className="w-full px-3 py-2 text-xs font-semibold text-white bg-slate-900 border border-slate-700 rounded-lg"
+            >
+              <option value="GPK / SU Koku">GPK / SU Koku</option>
+              <option value="Guru Penasihat">Guru Penasihat</option>
+            </select>
+          </div>
+          <div className="text-xs text-slate-400 flex items-center justify-between">
+            <span>Sumber Data</span>
+            <span className="font-semibold text-slate-200">
+              {backendMode === 'gas' ? 'Awan GAS' : 'Pelayan Tempatan'}
+            </span>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden no-print">
+          <div
+            className="fixed inset-0 bg-slate-900/60"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="fixed inset-y-0 left-0 w-72 bg-[#0B1528] text-slate-100 border-r border-slate-800 flex flex-col z-10">
+            <div className="px-4 py-4 flex items-center justify-between gap-2 border-b border-slate-800">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <SchoolCrestLogo
+                    src={schoolProfile?.schoolLogo}
+                    alt="Logo Sekolah"
+                    className="w-8 h-8"
+                  />
+                  <Ts25BadgeLogo
+                    src={schoolProfile?.ts25Logo}
+                    alt="Logo TS25"
+                    className="w-8 h-8"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-xs font-bold leading-snug text-white font-display line-clamp-2 block">
+                    {schoolProfile?.schoolName || 'Sistem e-Koku Pro'}
+                  </span>
+                  <span className="text-[11px] text-sky-300/90 font-mono-tabular block mt-0.5 truncate">
+                    {schoolProfile?.schoolCode || 'e-Koku Pro 2026'}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer shrink-0"
+                aria-label="Tutup menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => handleNavigate(item.key)}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 text-sm font-medium rounded-lg transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-sky-500/15 text-sky-300 border border-sky-400/30'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+            <div className="p-4 border-t border-slate-800">
+              <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                Peranan Pengguna Aktif
+              </label>
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as PerananPengguna)}
+                className="w-full px-3 py-2 text-xs font-semibold text-white bg-slate-900 border border-slate-700 rounded-lg"
+              >
+                <option value="GPK / SU Koku">GPK / SU Koku</option>
+                <option value="Guru Penasihat">Guru Penasihat</option>
+              </select>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Shell */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        {/* Top Bar Contract: Breadcrumb on left, max 2 clean actions on right */}
+        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
+              aria-label="Buka menu navigasi"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <div className="flex items-center gap-2 text-sm min-w-0 truncate">
+              <span className="text-slate-400 hidden sm:inline">e-Koku Pro 2026</span>
+              <span className="text-slate-300 hidden sm:inline">/</span>
+              <span className="font-semibold text-slate-900 truncate">
+                {currentNavLabel}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => loadData(false)}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Segerak Data</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Viewport Container */}
+        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+          {error && (
+            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+              <p className="text-sm font-medium text-red-800">{error}</p>
+              <button
+                type="button"
+                onClick={() => loadData(false)}
+                className="px-3.5 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-200 rounded-lg hover:bg-red-100/50 self-start sm:self-auto cursor-pointer"
+              >
+                Cuba Semula
+              </button>
+            </div>
+          )}
+
+          {loading ? (
+            <div className="space-y-6 animate-pulse">
+              <div className="h-16 bg-slate-200/70 rounded-xl w-2/3" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {[1, 2, 3, 4].map((i) => (
+                  <div key={i} className="h-28 bg-white border border-slate-200 rounded-xl" />
+                ))}
+              </div>
+              <div className="h-80 bg-white border border-slate-200 rounded-xl" />
+            </div>
+          ) : data ? (
+            <>
+              {activeTab === 'dashboard' && (
+                <DashboardView
+                  data={data}
+                  onNavigate={handleNavigate}
+                  onSelectReport={handleOpenReport}
+                />
+              )}
+
+              {activeTab === 'reports' && (
+                <ReportsView
+                  reports={data.reports}
+                  ahli={data.ahli}
+                  kehadiran={data.kehadiran}
+                  schoolProfile={data.schoolProfile}
+                  role={role}
+                  selectedReport={selectedReport}
+                  onSelectReport={setSelectedReport}
+                  showNewModal={showNewReportModal}
+                  onSetShowNewModal={setShowNewReportModal}
+                  onRefresh={() => loadData(false)}
+                />
+              )}
+
+              {activeTab === 'students' && (
+                <StudentDataView
+                  ahli={data.ahli}
+                  schoolProfile={data.schoolProfile}
+                  onRefresh={() => loadData(false)}
+                />
+              )}
+
+              {activeTab === 'attendance' && (
+                <AttendancePajskView
+                  ahli={data.ahli}
+                  kehadiran={data.kehadiran}
+                  schoolProfile={data.schoolProfile}
+                  onRefresh={() => loadData(false)}
+                />
+              )}
+
+              {activeTab === 'parent-check' && (
+                <ParentCheckView
+                  ahli={data.ahli}
+                  kehadiran={data.kehadiran}
+                  schoolProfile={data.schoolProfile}
+                  isParentPortal={false}
+                />
+              )}
+
+              {activeTab === 'takwim' && (
+                <TakwimView
+                  takwim={data.takwim}
+                  reports={data.reports}
+                  onRefresh={() => loadData(false)}
+                  onOpenReportById={handleOpenReportById}
+                />
+              )}
+
+              {activeTab === 'silibus' && (
+                <SilibusCartaView
+                  silibus={data.silibus}
+                  carta={data.carta}
+                  onRefresh={() => loadData(false)}
+                />
+              )}
+
+              {activeTab === 'settings' && (
+                <SettingsGasView
+                  schoolProfile={data.schoolProfile}
+                  onConfigUpdated={() => loadData(false)}
+                />
+              )}
+            </>
+          ) : null}
+        </main>
+      </div>
+    </div>
+  );
+}

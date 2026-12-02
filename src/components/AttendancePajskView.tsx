@@ -1,0 +1,1143 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Pencil,
+  Printer,
+  Search,
+  Trash2,
+  UserCheck,
+  UserMinus,
+  UserPlus,
+  Save,
+  X,
+} from 'lucide-react';
+import {
+  AhliJawatan,
+  JAWATAN_PAJSK,
+  KategoriUnit,
+  MINGGU_OPTIONS,
+  RekodKehadiran,
+  resolveJantina,
+  SchoolProfile,
+  UNIT_CATALOG,
+} from '../types/ekoku';
+import { DEFAULT_SCHOOL_PROFILE, postEkokuAction } from '../services/ekokuApi';
+import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
+
+interface AttendancePajskViewProps {
+  ahli: AhliJawatan[];
+  kehadiran: RekodKehadiran[];
+  schoolProfile?: SchoolProfile;
+  onRefresh: () => Promise<void>;
+}
+
+const ALIRAN_LIST = ['Tahun 4', 'Tahun 5', 'Tahun 6'] as const;
+
+const UNIT_UTAMA_LIST: KategoriUnit[] = [
+  'Unit Beruniform',
+  'Kelab & Persatuan',
+  'Sukan & Permainan',
+  'Rumah Sukan',
+];
+
+export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
+  ahli,
+  kehadiran,
+  schoolProfile,
+  onRefresh,
+}) => {
+  const [subTab, setSubTab] = useState<'attendance' | 'members'>('attendance');
+  const [selectedMainUnit, setSelectedMainUnit] = useState<'Semua' | KategoriUnit>('Semua');
+  const [selectedUnit, setSelectedUnit] = useState<string>('Semua');
+  const [selectedWeek, setSelectedWeek] = useState('Minggu 4');
+  const [meetingDate, setMeetingDate] = useState(new Date().toISOString().slice(0, 10));
+  const [aliranFilter, setAliranFilter] = useState<'Semua' | 'Tahun 4' | 'Tahun 5' | 'Tahun 6'>(
+    'Semua'
+  );
+  const [kelasFilter, setKelasFilter] = useState('Semua');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [absentIds, setAbsentIds] = useState<string[]>([]);
+  const [savingAtt, setSavingAtt] = useState(false);
+  const [attMessage, setAttMessage] = useState('');
+
+  // Member modal & delete state
+  const [showMemberModal, setShowMemberModal] = useState(false);
+  const [studentId, setStudentId] = useState('');
+  const [studentName, setStudentName] = useState('');
+  const [tahun, setTahun] = useState('Tahun 4');
+  const [kelas, setKelas] = useState('4 Bestari');
+  const [jantina, setJantina] = useState<'L' | 'P'>('L');
+  const [memberUnit, setMemberUnit] = useState(UNIT_CATALOG[0].name);
+  const [jawatan, setJawatan] = useState(JAWATAN_PAJSK[0].label);
+  const [savingMember, setSavingMember] = useState(false);
+  const [memberError, setMemberError] = useState('');
+  const [confirmDeleteMember, setConfirmDeleteMember] = useState<AhliJawatan | null>(null);
+  const [deletingMember, setDeletingMember] = useState(false);
+
+  const filteredSubUnits = useMemo(() => {
+    if (selectedMainUnit === 'Semua') return UNIT_CATALOG;
+    return UNIT_CATALOG.filter((u) => u.type === selectedMainUnit);
+  }, [selectedMainUnit]);
+
+  function handleMainUnitChange(nextMain: 'Semua' | KategoriUnit) {
+    setSelectedMainUnit(nextMain);
+    if (nextMain !== 'Semua' && selectedUnit !== 'Semua') {
+      const unitMeta = UNIT_CATALOG.find((u) => u.name === selectedUnit);
+      if (unitMeta?.type !== nextMain) {
+        setSelectedUnit('Semua');
+      }
+    }
+    setKelasFilter('Semua');
+  }
+
+  function handleSubUnitChange(nextSub: string) {
+    setSelectedUnit(nextSub);
+    setKelasFilter('Semua');
+  }
+
+  const allowedUnitNames = useMemo(() => {
+    if (selectedUnit !== 'Semua') return new Set([selectedUnit]);
+    if (selectedMainUnit !== 'Semua') {
+      return new Set(
+        UNIT_CATALOG.filter((u) => u.type === selectedMainUnit).map((u) => u.name)
+      );
+    }
+    return null;
+  }, [selectedMainUnit, selectedUnit]);
+
+  const unitMembers = useMemo(
+    () =>
+      allowedUnitNames ? ahli.filter((a) => allowedUnitNames.has(a.unit)) : ahli,
+    [ahli, allowedUnitNames]
+  );
+
+  const visibleLogs = useMemo(
+    () =>
+      allowedUnitNames
+        ? kehadiran.filter((k) => allowedUnitNames.has(k.unit))
+        : kehadiran,
+    [kehadiran, allowedUnitNames]
+  );
+
+  const availableClasses = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of unitMembers) {
+      if (aliranFilter !== 'Semua' && m.tahun !== aliranFilter) continue;
+      if (m.kelas.trim()) set.add(m.kelas.trim());
+    }
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [unitMembers, aliranFilter]);
+
+  const visibleMembers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return unitMembers.filter((m) => {
+      const matchAliran = aliranFilter === 'Semua' || m.tahun === aliranFilter;
+      const matchKelas = kelasFilter === 'Semua' || m.kelas.trim() === kelasFilter;
+      const matchSearch =
+        !q ||
+        m.name.toLowerCase().includes(q) ||
+        m.studentId.toLowerCase().includes(q) ||
+        m.kelas.toLowerCase().includes(q) ||
+        m.unit.toLowerCase().includes(q) ||
+        m.jawatan.toLowerCase().includes(q);
+      return matchAliran && matchKelas && matchSearch;
+    });
+  }, [unitMembers, aliranFilter, kelasFilter, searchQuery]);
+
+  // Per-stream stats for Tahun 4, Tahun 5, Tahun 6
+  const streamStats = useMemo(() => {
+    return ALIRAN_LIST.map((stream) => {
+      const list = unitMembers.filter((m) => m.tahun === stream);
+      const total = list.length;
+      const absent =
+        selectedUnit !== 'Semua'
+          ? list.filter((m) => absentIds.includes(m.studentId)).length
+          : 0;
+      const hadir = Math.max(0, total - absent);
+      return { stream, total, hadir, members: list };
+    });
+  }, [unitMembers, absentIds, selectedUnit]);
+
+  // Sync existing attendance log whenever unit or week changes
+  useEffect(() => {
+    if (selectedUnit === 'Semua') {
+      setAbsentIds([]);
+      setAttMessage('');
+      return;
+    }
+    const existing = kehadiran.find(
+      (k) => k.unit === selectedUnit && k.week === selectedWeek
+    );
+    if (existing) {
+      setAbsentIds(existing.absentIds || []);
+      if (existing.date) setMeetingDate(existing.date);
+    } else {
+      setAbsentIds([]);
+    }
+    setAttMessage('');
+  }, [selectedUnit, selectedWeek, kehadiran]);
+
+  function toggleAbsent(id: string) {
+    if (selectedUnit === 'Semua') return;
+    setAbsentIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  const totalAhli = unitMembers.length;
+  const totalAbsent =
+    selectedUnit !== 'Semua'
+      ? unitMembers.filter((m) => absentIds.includes(m.studentId)).length
+      : 0;
+  const totalHadir = Math.max(0, totalAhli - totalAbsent);
+
+  async function handleSaveAttendance() {
+    if (selectedUnit === 'Semua' || totalAhli === 0) return;
+    setSavingAtt(true);
+    setAttMessage('');
+    try {
+      const absentMembers = unitMembers.filter((m) => absentIds.includes(m.studentId));
+      await postEkokuAction('SAVE_ATTENDANCE', {
+        unit: selectedUnit,
+        week: selectedWeek,
+        date: meetingDate,
+        totalAhli,
+        totalHadir,
+        absentIds: absentMembers.map((m) => m.studentId),
+        absentNames: absentMembers.map((m) => m.name),
+      });
+      await onRefresh();
+      setAttMessage(
+        `Rekod kehadiran ${selectedUnit} (${selectedWeek}) disimpan: ${totalHadir}/${totalAhli} hadir (${streamStats
+          .map((s) => `${s.stream}: ${s.hadir}/${s.total}`)
+          .join(', ')}).`
+      );
+    } catch (err) {
+      setAttMessage(err instanceof Error ? err.message : 'Gagal menyimpan kehadiran.');
+    } finally {
+      setSavingAtt(false);
+    }
+  }
+
+  function openEditMember(m?: AhliJawatan) {
+    setMemberError('');
+    if (m) {
+      setStudentId(m.studentId);
+      setStudentName(m.name);
+      setTahun(m.tahun);
+      setKelas(m.kelas);
+      setJantina(resolveJantina(m.name, m.jantina));
+      setMemberUnit(m.unit);
+      setJawatan(m.jawatan);
+    } else {
+      setStudentId(`M${Math.floor(2600 + Math.random() * 900)}`);
+      setStudentName('');
+      setTahun('Tahun 4');
+      setKelas('4 Bestari');
+      setJantina('L');
+      setMemberUnit(
+        selectedUnit !== 'Semua'
+          ? selectedUnit
+          : filteredSubUnits[0]?.name || UNIT_CATALOG[0].name
+      );
+      setJawatan('Ahli Aktif');
+    }
+    setShowMemberModal(true);
+  }
+
+  async function handleSaveMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!studentId.trim() || !studentName.trim()) {
+      setMemberError('Sila masukkan ID murid dan nama penuh.');
+      return;
+    }
+    setSavingMember(true);
+    setMemberError('');
+    try {
+      const skorObj = JAWATAN_PAJSK.find((j) => j.label === jawatan);
+      await postEkokuAction('SAVE_MEMBER', {
+        studentId: studentId.trim(),
+        name: studentName.trim(),
+        tahun,
+        kelas: kelas.trim(),
+        jantina,
+        unit: memberUnit,
+        jawatan,
+        skorJawatan: skorObj?.skor ?? 2,
+      });
+      await onRefresh();
+      setShowMemberModal(false);
+    } catch (err) {
+      setMemberError(err instanceof Error ? err.message : 'Gagal menyimpan maklumat ahli.');
+    } finally {
+      setSavingMember(false);
+    }
+  }
+
+  function getStudentAttendanceStats(student: AhliJawatan) {
+    const unitLogs = kehadiran.filter((k) => k.unit === student.unit);
+    const totalSessions = unitLogs.length;
+    const attended = unitLogs.filter(
+      (k) => !k.absentIds.includes(student.studentId)
+    ).length;
+    return { attended, totalSessions };
+  }
+
+  async function handleConfirmDeleteMember() {
+    if (!confirmDeleteMember) return;
+    setDeletingMember(true);
+    try {
+      await postEkokuAction('DELETE_MEMBER', {
+        studentId: confirmDeleteMember.studentId,
+        unit: confirmDeleteMember.unit,
+      });
+      await onRefresh();
+      setConfirmDeleteMember(null);
+    } finally {
+      setDeletingMember(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Sub-Navigation */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Kehadiran Kokurikulum
+          </h1>
+          <p className="text-sm text-slate-500 mt-0.5">
+            Tanda kehadiran murid mengikut aliran Tahun 4, Tahun 5 dan Tahun 6 serta carian mengikut kelas.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setSubTab('attendance')}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              subTab === 'attendance'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Kehadiran Mingguan
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('members')}
+            className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              subTab === 'members'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Ahli & Jawatan Unit
+          </button>
+        </div>
+      </div>
+
+      {subTab === 'attendance' ? (
+        <div className="space-y-6">
+          {/* Controls Bar: Unit Utama + Sub Unit + Minggu + Tarikh + Simpan */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end no-print">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Unit Utama
+              </label>
+              <select
+                value={selectedMainUnit}
+                onChange={(e) =>
+                  handleMainUnitChange(e.target.value as 'Semua' | KategoriUnit)
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="Semua">Semua Unit Utama</option>
+                {UNIT_UTAMA_LIST.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Sub Unit
+              </label>
+              <select
+                value={selectedUnit}
+                onChange={(e) => handleSubUnitChange(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="Semua">Semua Sub Unit</option>
+                {filteredSubUnits.map((u) => (
+                  <option key={u.name} value={u.name}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Minggu Perjumpaan
+              </label>
+              <select
+                value={selectedWeek}
+                onChange={(e) => setSelectedWeek(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+              >
+                {MINGGU_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Tarikh Perjumpaan
+              </label>
+              <input
+                type="date"
+                value={meetingDate}
+                onChange={(e) => setMeetingDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={savingAtt || selectedUnit === 'Semua' || totalAhli === 0}
+              onClick={handleSaveAttendance}
+              title={
+                selectedUnit === 'Semua'
+                  ? 'Pilih Sub Unit tertentu untuk menyimpan rekod kehadiran'
+                  : 'Simpan Kehadiran'
+              }
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              <span>{savingAtt ? 'Menyimpan...' : 'Simpan Kehadiran'}</span>
+            </button>
+          </div>
+
+          {/* 3-Stream Summary Strip (Tahun 4, Tahun 5, Tahun 6) */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 no-print">
+            {streamStats.map((st) => {
+              const pct = st.total > 0 ? Math.round((st.hadir / st.total) * 100) : 0;
+              return (
+                <button
+                  key={st.stream}
+                  type="button"
+                  onClick={() => {
+                    setAliranFilter((prev) => (prev === st.stream ? 'Semua' : st.stream));
+                    setKelasFilter('Semua');
+                  }}
+                  className={`text-left bg-white border rounded-xl p-4 transition-colors cursor-pointer ${
+                    aliranFilter === st.stream
+                      ? 'border-[#0F3D5E] ring-1 ring-[#0F3D5E]'
+                      : 'border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
+                    <span className="font-semibold text-slate-800">{st.stream}</span>
+                    <span className="font-mono-tabular">
+                      {selectedUnit === 'Semua' ? `${st.total} rekod` : `${pct}%`}
+                    </span>
+                  </div>
+                  <div className="text-xl font-bold text-slate-900 font-mono-tabular">
+                    {selectedUnit === 'Semua'
+                      ? `${st.total} Ahli`
+                      : `${st.hadir} / ${st.total} Hadir`}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {attMessage && (
+            <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800 flex items-center gap-2 no-print">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{attMessage}</span>
+            </div>
+          )}
+
+          {/* Exception Logging Roster by Stream */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet">
+            {/* Printable Header (Hidden on screen, visible on print) */}
+            <div className="hidden print:flex items-center justify-between gap-4 pb-4 mb-4 border-b-2 border-slate-800">
+              <div className="flex items-center gap-2">
+                <SchoolCrestLogo
+                  src={schoolProfile?.schoolLogo}
+                  alt="Logo Sekolah"
+                  className="w-12 h-12"
+                />
+                <Ts25BadgeLogo
+                  src={schoolProfile?.ts25Logo}
+                  alt="Logo TS25"
+                  className="w-12 h-12"
+                />
+              </div>
+              <div className="text-center flex-1">
+                <p className="text-sm font-bold uppercase text-slate-900">
+                  {schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName}
+                </p>
+                <p className="text-xs font-semibold text-slate-600 font-mono-tabular">
+                  KOD SEKOLAH: {schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode}
+                </p>
+                <p className="text-xs font-bold text-slate-900 mt-1">
+                  REKOD KEHADIRAN KOKURIKULUM —{' '}
+                  {selectedUnit === 'Semua'
+                    ? selectedMainUnit === 'Semua'
+                      ? 'Semua Unit'
+                      : selectedMainUnit
+                    : selectedUnit}
+                </p>
+                <p className="text-[11px] text-slate-600 font-mono-tabular">
+                  {selectedWeek} · Tarikh: {meetingDate} · Aliran: {aliranFilter} · Kelas:{' '}
+                  {kelasFilter} · Hadir: {totalHadir} / {totalAhli}
+                </p>
+              </div>
+              <div className="w-12" />
+            </div>
+
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3 no-print">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Senarai Ahli —{' '}
+                  {selectedUnit === 'Semua'
+                    ? selectedMainUnit === 'Semua'
+                      ? 'Semua Unit'
+                      : selectedMainUnit
+                    : selectedUnit}{' '}
+                  ({selectedWeek})
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedUnit === 'Semua'
+                    ? 'Memaparkan semua unit secara lalai. Pilih Sub Unit tertentu untuk menanda dan menyimpan kehadiran mingguan.'
+                    : 'Semua ahli ditetapkan Hadir secara lalai. Klik nama murid untuk menanda Tidak Hadir.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama / ID..."
+                    className="pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg w-40 sm:w-44 focus:outline-none focus:border-[#0F3D5E]"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                  {(['Semua', 'Tahun 4', 'Tahun 5', 'Tahun 6'] as const).map((al) => (
+                    <button
+                      key={al}
+                      type="button"
+                      onClick={() => {
+                        setAliranFilter(al);
+                        setKelasFilter('Semua');
+                      }}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        aliranFilter === al
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {al}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  value={kelasFilter}
+                  onChange={(e) => setKelasFilter(e.target.value)}
+                  aria-label="Tapis mengikut kelas"
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg"
+                >
+                  <option value="Semua">Semua Kelas</option>
+                  {availableClasses.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="text-sm font-semibold font-mono-tabular text-slate-900 px-1">
+                  {selectedUnit === 'Semua'
+                    ? `Paparan: ${visibleMembers.length}`
+                    : `Jumlah: ${totalHadir} / ${totalAhli}`}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Kehadiran Murid</span>
+                </button>
+              </div>
+            </div>
+
+            {visibleMembers.length === 0 ? (
+              <div className="p-10 text-center">
+                <p className="text-sm text-slate-600 mb-3">
+                  Tiada ahli ditemui bagi tapisan yang dipilih.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => openEditMember()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Daftar Ahli Baharu</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {visibleMembers.map((m) => {
+                  const isAbsent =
+                    selectedUnit !== 'Semua' && absentIds.includes(m.studentId);
+                  return (
+                    <button
+                      key={`${m.studentId}-${m.unit}`}
+                      type="button"
+                      onClick={() => toggleAbsent(m.studentId)}
+                      className={`w-full text-left px-6 py-3.5 flex items-center justify-between gap-4 transition-colors ${
+                        selectedUnit === 'Semua'
+                          ? 'cursor-default hover:bg-slate-50/70'
+                          : isAbsent
+                            ? 'bg-red-50/60 hover:bg-red-50 cursor-pointer'
+                            : 'hover:bg-slate-50 cursor-pointer'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 font-mono-tabular mb-0.5">
+                          <span>{m.studentId}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans font-medium text-slate-700">
+                            {m.tahun}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans">{m.kelas}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans font-semibold text-[#0F3D5E]">
+                            {m.unit}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans">{m.jawatan}</span>
+                        </div>
+                        <p className="text-sm font-medium text-slate-900 truncate">
+                          {m.name}
+                        </p>
+                      </div>
+
+                      <div className="shrink-0">
+                        {selectedUnit === 'Semua' ? (
+                          <span className="text-xs font-medium text-slate-500">
+                            Pilih Sub Unit
+                          </span>
+                        ) : isAbsent ? (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
+                            <UserMinus className="w-4 h-4 text-red-600" />
+                            <span>Tidak Hadir</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                            <UserCheck className="w-4 h-4 text-emerald-600" />
+                            <span>Hadir</span>
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Historical Attendance Log */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden no-print">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-semibold text-slate-900">
+                Log Rekod Kehadiran Tersimpan
+              </h2>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-5">Unit</th>
+                    <th className="py-3 px-5">Minggu</th>
+                    <th className="py-3 px-5">Tarikh</th>
+                    <th className="py-3 px-5 text-right">Hadir / Jumlah</th>
+                    <th className="py-3 px-5">Murid Tidak Hadir</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500 text-xs">
+                        Belum ada rekod kehadiran disimpan untuk tapisan ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleLogs.map((k, idx) => (
+                      <tr key={`${k.unit}-${k.week}-${idx}`} className="hover:bg-slate-50/60">
+                        <td className="py-3 px-5 font-medium text-slate-900">{k.unit}</td>
+                        <td className="py-3 px-5 text-xs text-slate-600">{k.week}</td>
+                        <td className="py-3 px-5 text-xs font-mono-tabular text-slate-600">
+                          {k.date}
+                        </td>
+                        <td className="py-3 px-5 text-right font-mono-tabular font-semibold text-slate-900">
+                          {k.totalHadir} / {k.totalAhli}
+                        </td>
+                        <td className="py-3 px-5 text-xs text-slate-600">
+                          {k.absentNames ? k.absentNames : 'Semua Hadir (100%)'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* Sub-Tab: Members & Unit Positions (Rujukan Sijil) */
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 no-print">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Unit Utama
+                </label>
+                <select
+                  value={selectedMainUnit}
+                  onChange={(e) =>
+                    handleMainUnitChange(e.target.value as 'Semua' | KategoriUnit)
+                  }
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="Semua">Semua Unit Utama</option>
+                  {UNIT_UTAMA_LIST.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Sub Unit
+                </label>
+                <select
+                  value={selectedUnit}
+                  onChange={(e) => handleSubUnitChange(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="Semua">Semua Sub Unit</option>
+                  {filteredSubUnits.map((u) => (
+                    <option key={u.name} value={u.name}>
+                      {u.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Kelas
+                </label>
+                <select
+                  value={kelasFilter}
+                  onChange={(e) => setKelasFilter(e.target.value)}
+                  aria-label="Tapis mengikut kelas"
+                  className="w-full px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg"
+                >
+                  <option value="Semua">Semua Kelas</option>
+                  {availableClasses.map((k) => (
+                    <option key={k} value={k}>
+                      {k}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Cari Murid / Jawatan
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama murid, ID, jawatan atau unit..."
+                    className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#0F3D5E]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start">
+                {(['Semua', 'Tahun 4', 'Tahun 5', 'Tahun 6'] as const).map((al) => (
+                  <button
+                    key={al}
+                    type="button"
+                    onClick={() => {
+                      setAliranFilter(al);
+                      setKelasFilter('Semua');
+                    }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      aliranFilter === al
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {al}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Ahli & Jawatan Unit</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openEditMember()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] whitespace-nowrap cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Tambah / Kemas Kini Ahli</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet">
+            <div className="hidden print:flex items-center justify-between gap-4 pb-4 mb-4 border-b-2 border-slate-800">
+              <div className="flex items-center gap-2">
+                <SchoolCrestLogo
+                  src={schoolProfile?.schoolLogo}
+                  alt="Logo Sekolah"
+                  className="w-12 h-12"
+                />
+                <Ts25BadgeLogo
+                  src={schoolProfile?.ts25Logo}
+                  alt="Logo TS25"
+                  className="w-12 h-12"
+                />
+              </div>
+              <div className="text-center flex-1">
+                <p className="text-sm font-bold uppercase text-slate-900">
+                  {schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName}
+                </p>
+                <p className="text-xs font-semibold text-slate-600 font-mono-tabular">
+                  KOD SEKOLAH: {schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode}
+                </p>
+                <p className="text-xs font-bold text-slate-900 mt-1">
+                  SENARAI AHLI & JAWATAN UNIT KOKURIKULUM (RUJUKAN SIJIL)
+                </p>
+                <p className="text-[11px] text-slate-600">
+                  Unit Utama: {selectedMainUnit} · Sub Unit: {selectedUnit} · Aliran: {aliranFilter} · Kelas: {kelasFilter} · Jumlah: {visibleMembers.length} Rekod
+                </p>
+              </div>
+              <div className="w-12" />
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4 w-12">Bil.</th>
+                    <th className="py-3 px-4">ID Murid</th>
+                    <th className="py-3 px-4">Nama Penuh Murid</th>
+                    <th className="py-3 px-4">Aliran & Kelas</th>
+                    <th className="py-3 px-4">Unit Kokurikulum</th>
+                    <th className="py-3 px-4">Jawatan Unit</th>
+                    <th className="py-3 px-4 text-right">Skor</th>
+                    <th className="py-3 px-4 text-right">Kehadiran</th>
+                    <th className="py-3 px-4 text-right no-print">Tindakan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleMembers.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-10 text-center text-slate-500">
+                        Tiada ahli berdaftar bagi tapisan yang dipilih.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleMembers.map((m, idx) => {
+                      const stats = getStudentAttendanceStats(m);
+                      return (
+                        <tr key={`${m.studentId}-${m.unit}`} className="hover:bg-slate-50/60">
+                          <td className="py-3 px-4 font-mono-tabular text-xs text-slate-500">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3 px-4 font-mono-tabular text-xs text-slate-600">
+                            {m.studentId}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-900">
+                            {m.name}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                            {m.tahun} · {m.kelas}
+                          </td>
+                          <td className="py-3 px-4 text-xs font-medium text-[#0F3D5E] whitespace-nowrap">
+                            {m.unit}
+                          </td>
+                          <td className="py-3 px-4 text-xs font-semibold text-slate-800 whitespace-nowrap">
+                            {m.jawatan}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap">
+                            {m.skorJawatan} / 10
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono-tabular text-xs text-slate-700 whitespace-nowrap">
+                            {stats.attended} / {stats.totalSessions}
+                          </td>
+                          <td className="py-3 px-4 text-right no-print">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditMember(m)}
+                                title="Edit Ahli"
+                                aria-label={`Edit ${m.name}`}
+                                className="p-1.5 text-[#0F3D5E] hover:bg-sky-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteMember(m)}
+                                title="Padam Ahli"
+                                aria-label={`Padam ${m.name}`}
+                                className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Tambah / Kemas Kini Ahli PAJSK */}
+      {showMemberModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg overflow-hidden shadow-xl">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="text-base font-bold text-slate-900">
+                Maklumat Ahli & Jawatan PAJSK
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowMemberModal(false)}
+                className="p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveMember} className="p-6 space-y-4">
+              {memberError && (
+                <div className="p-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg">
+                  {memberError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    ID Murid / No. APDM
+                  </label>
+                  <input
+                    type="text"
+                    value={studentId}
+                    onChange={(e) => setStudentId(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Unit Kokurikulum
+                  </label>
+                  <select
+                    value={memberUnit}
+                    onChange={(e) => setMemberUnit(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {UNIT_CATALOG.map((u) => (
+                      <option key={u.name} value={u.name}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nama Penuh Murid
+                  </label>
+                  <input
+                    type="text"
+                    value={studentName}
+                    onChange={(e) => setStudentName(e.target.value)}
+                    placeholder="cth: Muhammad Arif bin Zulkifli"
+                    required
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Jantina
+                  </label>
+                  <select
+                    value={jantina}
+                    onChange={(e) => setJantina(e.target.value as 'L' | 'P')}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value="L">Lelaki (L)</option>
+                    <option value="P">Perempuan (P)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Aliran (Tahun 4/5/6)
+                  </label>
+                  <select
+                    value={tahun}
+                    onChange={(e) => setTahun(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {ALIRAN_LIST.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Nama Kelas
+                  </label>
+                  <input
+                    type="text"
+                    value={kelas}
+                    onChange={(e) => setKelas(e.target.value)}
+                    placeholder="cth: 6 Bestari"
+                    required
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Jawatan (Skor PAJSK)
+                  </label>
+                  <select
+                    value={jawatan}
+                    onChange={(e) => setJawatan(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  >
+                    {JAWATAN_PAJSK.map((j) => (
+                      <option key={j.label} value={j.label}>
+                        {j.label} ({j.skor} markah)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowMemberModal(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingMember}
+                  className="px-4 py-2 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
+                >
+                  {savingMember ? 'Menyimpan...' : 'Simpan Ahli'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Modal Pengesahan Padam Ahli */}
+      {confirmDeleteMember && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl">
+            <h3 className="text-base font-bold text-slate-900">
+              Padam Ahli Unit?
+            </h3>
+            <p className="text-sm text-slate-600">
+              Adakah anda pasti ingin memadam{' '}
+              <span className="font-semibold text-slate-900">
+                {confirmDeleteMember.name}
+              </span>{' '}
+              daripada unit{' '}
+              <span className="font-semibold text-slate-900">
+                {confirmDeleteMember.unit}
+              </span>
+              ?
+            </p>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteMember(null)}
+                disabled={deletingMember}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteMember}
+                disabled={deletingMember}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                {deletingMember ? 'Memadam...' : 'Padam'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
