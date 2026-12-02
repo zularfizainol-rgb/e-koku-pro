@@ -1,13 +1,15 @@
 export const GAS_SCRIPT_TEMPLATE = `/**
  * SISTEM e-KOKU PRO 2026 — ENJIN GOOGLE APPS SCRIPT (Code.gs)
  * Pangkalan Data: Google Sheets + Google Drive
- * Sokongan pengisian serentak ramai guru menggunakan LockService.
+ * Sokongan pengisian serentak ramai guru menggunakan LockService,
+ * senarai unit dinamik sekolah (Unit_Kokurikulum), dan pengesanan fleksibel lajur Google Sheet.
  */
 
 var DB_CONFIG = {
   SPREADSHEET_NAME: 'PANGKALAN_DATA_EKOKU_PRO_2026',
   DRIVE_FOLDER_NAME: 'ARKIB_FAIL_EKOKU_PRO_2026',
   SHEETS: {
+    Unit_Kokurikulum: ['name', 'type'],
     Laporan_OPR: [
       'id', 'reportCategory', 'type', 'unit', 'week', 'date',
       'attendance', 'participantCount', 'achievement', 'pikebm', 'kbat',
@@ -17,7 +19,7 @@ var DB_CONFIG = {
     Takwim_Koku: ['id', 'date', 'title', 'cat', 'status', 'linkedId'],
     Silibus_Unit: ['unit', 'week', 'topic', 'skill', 'done', 'pdfUrl'],
     Carta_Unit: ['unit', 'fileUrl', 'fileName', 'updatedAt'],
-    Ahli_Jawatan: ['studentId', 'noIc', 'name', 'tahun', 'kelas', 'unit', 'jawatan', 'skorJawatan', 'jantina'],
+    Ahli_Jawatan: ['studentId', 'noIc', 'name', 'tahun', 'kelas', 'unit', 'jawatan', 'skorJawatan', 'jantina', 'kategori'],
     Rekod_Kehadiran: ['unit', 'week', 'date', 'totalAhli', 'totalHadir', 'absentIds', 'absentNames'],
     Profil_Sekolah: ['schoolName', 'schoolCode', 'schoolLogo', 'ts25Logo']
   }
@@ -81,6 +83,18 @@ function getOrCreateSpreadsheet_() {
     } else if (sheet.getLastRow() === 0) {
       sheet.appendRow(headers);
       sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+    } else {
+      var lastCol = Math.max(sheet.getLastColumn(), 1);
+      var existingHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(function (h) {
+        return String(h || '').trim();
+      });
+      for (var hIdx = 0; hIdx < headers.length; hIdx++) {
+        if (existingHeaders.indexOf(headers[hIdx]) === -1) {
+          var nextCol = existingHeaders.length + 1;
+          sheet.getRange(1, nextCol).setValue(headers[hIdx]).setFontWeight('bold');
+          existingHeaders.push(headers[hIdx]);
+        }
+      }
     }
   }
 
@@ -128,11 +142,91 @@ function saveBase64ToDrive_(dataUrl, fileName) {
   return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w1200';
 }
 
+function normKey_(k) {
+  return String(k || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function pickField_(rowObj, keys) {
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (rowObj[k] !== undefined && rowObj[k] !== null && String(rowObj[k]).trim() !== '') {
+      return String(rowObj[k]).trim();
+    }
+  }
+  var normMap = {};
+  var rawKeys = Object.keys(rowObj);
+  for (var j = 0; j < rawKeys.length; j++) {
+    normMap[normKey_(rawKeys[j])] = rowObj[rawKeys[j]];
+  }
+  for (var m = 0; m < keys.length; m++) {
+    var nk = normKey_(keys[m]);
+    if (normMap[nk] !== undefined && normMap[nk] !== null && String(normMap[nk]).trim() !== '') {
+      return String(normMap[nk]).trim();
+    }
+  }
+  return '';
+}
+
+function normalizeKategoriGas_(raw) {
+  var c = String(raw || '').toLowerCase();
+  if (!c) return '';
+  if (c.indexOf('beruniform') !== -1 || c === 'pbb' || c === 'ub') return 'Unit Beruniform';
+  if (c.indexOf('kelab') !== -1 || c.indexOf('persatuan') !== -1 || c === 'kp') return 'Kelab & Persatuan';
+  if ((c.indexOf('sukan') !== -1 && c.indexOf('rumah') === -1) || c.indexOf('permainan') !== -1 || c === '1m1s' || c === 'sp') return 'Sukan & Permainan';
+  if (c.indexOf('rumah') !== -1 || c === 'rs') return 'Rumah Sukan';
+  return '';
+}
+
+function upsertUnitsInSheet_(ss, items) {
+  if (!items || items.length === 0) return;
+  var uSheet = ss.getSheetByName('Unit_Kokurikulum');
+  var existing = readSheetRows_(ss, 'Unit_Kokurikulum');
+  var map = {};
+  var list = [];
+  for (var i = 0; i < existing.length; i++) {
+    var eName = pickField_(existing[i], ['name', 'namaUnit', 'unit']);
+    var eType = normalizeKategoriGas_(pickField_(existing[i], ['type', 'kategori', 'kategoriUnit', 'jenis']));
+    if (eName && eType) {
+      var key = eName.toLowerCase();
+      if (map[key] === undefined) {
+        map[key] = list.length;
+        list.push({ name: eName, type: eType });
+      }
+    }
+  }
+  var changed = false;
+  for (var j = 0; j < items.length; j++) {
+    var nName = String((items[j] && items[j].name) || '').trim();
+    var nType = normalizeKategoriGas_(items[j] && items[j].type);
+    if (!nName || !nType) continue;
+    if (nName === 'Semua Unit (Perhimpunan Sekolah)' || nName.toLowerCase().indexOf('peringkat ') === 0) continue;
+    var nKey = nName.toLowerCase();
+    if (map[nKey] !== undefined) {
+      if (list[map[nKey]].type !== nType) {
+        list[map[nKey]] = { name: nName, type: nType };
+        changed = true;
+      }
+    } else {
+      map[nKey] = list.length;
+      list.push({ name: nName, type: nType });
+      changed = true;
+    }
+  }
+  if (!changed && existing.length === list.length) return;
+  if (uSheet.getLastRow() > 1) {
+    uSheet.getRange(2, 1, uSheet.getLastRow() - 1, DB_CONFIG.SHEETS.Unit_Kokurikulum.length).clearContent();
+  }
+  if (list.length > 0) {
+    var matrix = list.map(function (obj) { return writeRowByHeaders_(DB_CONFIG.SHEETS.Unit_Kokurikulum, obj); });
+    uSheet.getRange(2, 1, matrix.length, DB_CONFIG.SHEETS.Unit_Kokurikulum.length).setValues(matrix);
+  }
+}
+
 function readSheetRows_(ss, sheetName) {
   var sheet = ss.getSheetByName(sheetName);
   if (!sheet || sheet.getLastRow() < 2) return [];
   var values = sheet.getDataRange().getValues();
-  var headers = values[0];
+  var headers = values[0].map(function (h) { return String(h || '').trim(); });
   var rows = [];
   for (var r = 1; r < values.length; r++) {
     var row = values[r];
@@ -144,7 +238,7 @@ function readSheetRows_(ss, sheetName) {
       if (val instanceof Date) {
         val = Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
       }
-      obj[headers[c]] = val;
+      if (headers[c]) obj[headers[c]] = val;
     }
     rows.push(obj);
   }
@@ -166,6 +260,13 @@ function jsonOut_(obj) {
 function doGet() {
   try {
     var ss = getOrCreateSpreadsheet_();
+
+    var units = readSheetRows_(ss, 'Unit_Kokurikulum').map(function (u) {
+      return {
+        name: pickField_(u, ['name', 'namaUnit', 'unit']),
+        type: normalizeKategoriGas_(pickField_(u, ['type', 'kategori', 'kategoriUnit', 'jenis'])) || 'Kelab & Persatuan'
+      };
+    }).filter(function (u) { return Boolean(u.name); });
 
     var rawReports = readSheetRows_(ss, 'Laporan_OPR').map(function (r) {
       return {
@@ -225,19 +326,57 @@ function doGet() {
       };
     });
 
-    var ahli = readSheetRows_(ss, 'Ahli_Jawatan').map(function (a) {
-      return {
-        studentId: String(a.studentId || ''),
-        noIc: a.noIc ? String(a.noIc) : undefined,
-        name: String(a.name || ''),
-        tahun: String(a.tahun || ''),
-        kelas: String(a.kelas || ''),
-        unit: String(a.unit || ''),
-        jawatan: String(a.jawatan || 'Ahli Biasa'),
-        skorJawatan: Number(a.skorJawatan || 2),
-        jantina: a.jantina ? String(a.jantina) : undefined
-      };
-    });
+    var rawAhli = readSheetRows_(ss, 'Ahli_Jawatan');
+    var ahli = [];
+    for (var ai = 0; ai < rawAhli.length; ai++) {
+      var a = rawAhli[ai];
+      var sNoIc = pickField_(a, ['noIc', 'ic', 'nokp', 'nokadpengenalan', 'mykid']);
+      var sId = pickField_(a, ['studentId', 'idMurid', 'noApdm', 'apdm', 'id']) || sNoIc;
+      var sName = pickField_(a, ['name', 'namaMurid', 'namaPenuh', 'nama']);
+      var sTahun = pickField_(a, ['tahun', 'aliran', 'darjah', 'tingkatan']);
+      var sKelas = pickField_(a, ['kelas', 'class']);
+      var sJantina = pickField_(a, ['jantina', 'gender']);
+      var singleUnit = pickField_(a, ['unit', 'unitKokurikulum', 'namaUnit']);
+      if (singleUnit) {
+        ahli.push({
+          studentId: sId,
+          noIc: sNoIc || undefined,
+          name: sName,
+          tahun: sTahun,
+          kelas: sKelas,
+          kategori: normalizeKategoriGas_(pickField_(a, ['kategori', 'kategoriUnit', 'unitUtama', 'jenis'])) || undefined,
+          unit: singleUnit,
+          jawatan: pickField_(a, ['jawatan', 'jawatanUnit']) || 'Ahli Biasa',
+          skorJawatan: Number(a.skorJawatan || 2),
+          jantina: sJantina || undefined
+        });
+      } else {
+        // Support wide 4-unit rows pasted directly inside Ahli_Jawatan Google Sheet
+        var pairs = [
+          { cat: 'Unit Beruniform', uKeys: ['unitBeruniform', 'beruniform', 'badanBeruniform', 'pbb'], jKeys: ['jawatanBeruniform', 'jawatanPbb'] },
+          { cat: 'Kelab & Persatuan', uKeys: ['kelabPersatuan', 'kelabDanPersatuan', 'kelab', 'persatuan'], jKeys: ['jawatanKelab', 'jawatanPersatuan'] },
+          { cat: 'Sukan & Permainan', uKeys: ['sukanPermainan', 'sukanDanPermainan', 'sukan', 'permainan'], jKeys: ['jawatanSukan', 'jawatanPermainan'] },
+          { cat: 'Rumah Sukan', uKeys: ['rumahSukan', 'rumah'], jKeys: ['jawatanRumahSukan', 'jawatanRumah'] }
+        ];
+        for (var pi = 0; pi < pairs.length; pi++) {
+          var uVal = pickField_(a, pairs[pi].uKeys);
+          if (uVal) {
+            ahli.push({
+              studentId: sId,
+              noIc: sNoIc || undefined,
+              name: sName,
+              tahun: sTahun,
+              kelas: sKelas,
+              kategori: pairs[pi].cat,
+              unit: uVal,
+              jawatan: pickField_(a, pairs[pi].jKeys) || 'Ahli Biasa',
+              skorJawatan: Number(a.skorJawatan || 2),
+              jantina: sJantina || undefined
+            });
+          }
+        }
+      }
+    }
 
     var kehadiran = readSheetRows_(ss, 'Rekod_Kehadiran').map(function (k) {
       var ids = String(k.absentIds || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
@@ -263,6 +402,7 @@ function doGet() {
     return jsonOut_({
       status: 'success',
       schoolProfile: schoolProfile,
+      units: units,
       reports: rawReports,
       takwim: takwim,
       silibus: silibus,
@@ -283,6 +423,40 @@ function doPost(e) {
     var action = body.action;
     var data = body.data || {};
     var ss = getOrCreateSpreadsheet_();
+
+    if (action === 'SAVE_UNIT') {
+      upsertUnitsInSheet_(ss, [data]);
+      return jsonOut_({ status: 'success', message: 'Unit kokurikulum disimpan!' });
+    }
+
+    if (action === 'SAVE_UNITS') {
+      upsertUnitsInSheet_(ss, Array.isArray(data) ? data : []);
+      return jsonOut_({ status: 'success', message: 'Senarai unit kokurikulum dikemas kini!' });
+    }
+
+    if (action === 'DELETE_UNIT') {
+      var duSheet = ss.getSheetByName('Unit_Kokurikulum');
+      var targetUnitName = String(data.name || '').trim().toLowerCase();
+      var keptUnits = readSheetRows_(ss, 'Unit_Kokurikulum').filter(function (u) {
+        return String(u.name || '').trim().toLowerCase() !== targetUnitName;
+      });
+      if (duSheet.getLastRow() > 1) {
+        duSheet.getRange(2, 1, duSheet.getLastRow() - 1, DB_CONFIG.SHEETS.Unit_Kokurikulum.length).clearContent();
+      }
+      if (keptUnits.length > 0) {
+        var duMatrix = keptUnits.map(function (obj) { return writeRowByHeaders_(DB_CONFIG.SHEETS.Unit_Kokurikulum, obj); });
+        duSheet.getRange(2, 1, duMatrix.length, DB_CONFIG.SHEETS.Unit_Kokurikulum.length).setValues(duMatrix);
+      }
+      return jsonOut_({ status: 'success', message: 'Unit berjaya dipadam.' });
+    }
+
+    if (action === 'CLEAR_UNITS') {
+      var cuSheet = ss.getSheetByName('Unit_Kokurikulum');
+      if (cuSheet.getLastRow() > 1) {
+        cuSheet.getRange(2, 1, cuSheet.getLastRow() - 1, DB_CONFIG.SHEETS.Unit_Kokurikulum.length).clearContent();
+      }
+      return jsonOut_({ status: 'success', message: 'Semua unit kokurikulum telah dikosongkan.' });
+    }
 
     if (action === 'SUBMIT_REPORT') {
       var sheet = ss.getSheetByName('Laporan_OPR');
@@ -315,6 +489,9 @@ function doPost(e) {
         img4: imgs[3], img5: imgs[4], img6: imgs[5]
       };
       sheet.appendRow(writeRowByHeaders_(headers, rowObj));
+      if (rowObj.reportCategory !== 'Laporan Pertandingan / Program') {
+        upsertUnitsInSheet_(ss, [{ name: rowObj.unit, type: rowObj.type }]);
+      }
       return jsonOut_({ status: 'success', message: 'Laporan & gambar disimpan ke Google Sheets & Drive!', imageUrls: imgs });
     }
 
@@ -422,6 +599,7 @@ function doPost(e) {
       var mSheet = ss.getSheetByName('Ahli_Jawatan');
       var incoming = action === 'SAVE_MEMBERS_BATCH' ? (Array.isArray(data) ? data : []) : [data];
       var mRows = readSheetRows_(ss, 'Ahli_Jawatan');
+      var discoveredUnits = [];
       for (var mi = 0; mi < incoming.length; mi++) {
         var item = incoming[mi];
         if (!item || !item.studentId || !item.name || !item.unit) continue;
@@ -432,6 +610,7 @@ function doPost(e) {
             break;
           }
         }
+        var katVal = item.kategori ? String(item.kategori).trim() : (matchIdx !== -1 ? mRows[matchIdx].kategori || '' : '');
         var nextRec = {
           studentId: String(item.studentId).trim(),
           noIc: item.noIc ? String(item.noIc).trim() : (matchIdx !== -1 ? mRows[matchIdx].noIc || '' : ''),
@@ -441,10 +620,14 @@ function doPost(e) {
           unit: String(item.unit).trim(),
           jawatan: String(item.jawatan || 'Ahli Biasa').trim(),
           skorJawatan: Number(item.skorJawatan || 2),
-          jantina: item.jantina ? String(item.jantina).trim() : ''
+          jantina: item.jantina ? String(item.jantina).trim() : '',
+          kategori: katVal
         };
         if (matchIdx !== -1) mRows[matchIdx] = nextRec;
         else mRows.push(nextRec);
+        if (nextRec.unit && nextRec.kategori) {
+          discoveredUnits.push({ name: nextRec.unit, type: nextRec.kategori });
+        }
       }
       if (mSheet.getLastRow() > 1) {
         mSheet.getRange(2, 1, mSheet.getLastRow() - 1, DB_CONFIG.SHEETS.Ahli_Jawatan.length).clearContent();
@@ -453,6 +636,7 @@ function doPost(e) {
         var mMatrix = mRows.map(function (obj) { return writeRowByHeaders_(DB_CONFIG.SHEETS.Ahli_Jawatan, obj); });
         mSheet.getRange(2, 1, mMatrix.length, DB_CONFIG.SHEETS.Ahli_Jawatan.length).setValues(mMatrix);
       }
+      upsertUnitsInSheet_(ss, discoveredUnits);
       return jsonOut_({ status: 'success', message: 'Maklumat ahli & jawatan disimpan ke Google Sheets!' });
     }
 

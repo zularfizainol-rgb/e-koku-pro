@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calendar,
@@ -20,6 +20,7 @@ import {
   saveGasUrl,
   setBackendMode,
 } from './services/ekokuApi';
+import { deriveEffectiveUnitCatalog } from './utils/unitCatalog';
 import { DashboardView } from './components/DashboardView';
 import { ReportsView } from './components/ReportsView';
 import { AttendancePajskView } from './components/AttendancePajskView';
@@ -118,6 +119,10 @@ export default function App() {
   const currentNavLabel = NAV_ITEMS.find((n) => n.key === activeTab)?.label || 'Dashboard';
   const backendMode = getBackendMode();
   const schoolProfile = data?.schoolProfile;
+  const effectiveUnits = useMemo(
+    () => (data ? deriveEffectiveUnitCatalog(data) : []),
+    [data]
+  );
   const isParentPortal =
     typeof window !== 'undefined' &&
     ['ibubapa', 'parent'].includes(
@@ -185,6 +190,7 @@ export default function App() {
             <ParentCheckView
               ahli={data.ahli}
               kehadiran={data.kehadiran}
+              units={effectiveUnits}
               schoolProfile={data.schoolProfile}
               isParentPortal
             />
@@ -448,6 +454,7 @@ export default function App() {
                   reports={data.reports}
                   ahli={data.ahli}
                   kehadiran={data.kehadiran}
+                  units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
                   role={role}
                   selectedReport={selectedReport}
@@ -461,6 +468,7 @@ export default function App() {
               {activeTab === 'students' && (
                 <StudentDataView
                   ahli={data.ahli}
+                  units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
                   onRefresh={() => loadData(false)}
                 />
@@ -470,6 +478,7 @@ export default function App() {
                 <AttendancePajskView
                   ahli={data.ahli}
                   kehadiran={data.kehadiran}
+                  units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
                   onRefresh={() => loadData(false)}
                 />
@@ -479,6 +488,7 @@ export default function App() {
                 <ParentCheckView
                   ahli={data.ahli}
                   kehadiran={data.kehadiran}
+                  units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
                   isParentPortal={false}
                 />
@@ -497,6 +507,7 @@ export default function App() {
                 <SilibusCartaView
                   silibus={data.silibus}
                   carta={data.carta}
+                  units={effectiveUnits}
                   onRefresh={() => loadData(false)}
                 />
               )}
@@ -504,6 +515,7 @@ export default function App() {
               {activeTab === 'settings' && (
                 <SettingsGasView
                   schoolProfile={data.schoolProfile}
+                  units={effectiveUnits}
                   onConfigUpdated={() => loadData(false)}
                 />
               )}
@@ -511,6 +523,7 @@ export default function App() {
           ) : activeTab === 'settings' ? (
             <SettingsGasView
               schoolProfile={undefined}
+              units={[]}
               onConfigUpdated={() => loadData(false)}
             />
           ) : null}

@@ -9,9 +9,10 @@ import {
 import {
   CartaRow,
   KategoriUnit,
+  KATEGORI_UNIT_LIST,
   MINGGU_OPTIONS,
   SilibusRow,
-  UNIT_CATALOG,
+  UnitCatalogItem,
 } from '../types/ekoku';
 import { postEkokuAction } from '../services/ekokuApi';
 import { compressImageToBase64, readFileAsBase64 } from '../utils/imageCompress';
@@ -20,6 +21,7 @@ import { ImageWithFallback } from './ImageWithFallback';
 interface SilibusCartaViewProps {
   silibus: SilibusRow[];
   carta: CartaRow[];
+  units: UnitCatalogItem[];
   onRefresh: () => Promise<void>;
 }
 
@@ -30,20 +32,14 @@ interface EditableTopic {
   done: boolean;
 }
 
-const UNIT_UTAMA_LIST: KategoriUnit[] = [
-  'Unit Beruniform',
-  'Kelab & Persatuan',
-  'Sukan & Permainan',
-  'Rumah Sukan',
-];
-
 export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   silibus,
   carta,
+  units,
   onRefresh,
 }) => {
   const [selectedMainUnit, setSelectedMainUnit] = useState<'Semua' | KategoriUnit>('Semua');
-  const [selectedUnit, setSelectedUnit] = useState(UNIT_CATALOG[0].name);
+  const [selectedUnit, setSelectedUnit] = useState(units[0]?.name || '');
   const [topics, setTopics] = useState<EditableTopic[]>([]);
   const [pdfData, setPdfData] = useState('');
   const [pdfName, setPdfName] = useState('');
@@ -52,26 +48,40 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   const [feedback, setFeedback] = useState('');
 
   const filteredSubUnits = useMemo(() => {
-    if (selectedMainUnit === 'Semua') return UNIT_CATALOG;
-    return UNIT_CATALOG.filter((u) => u.type === selectedMainUnit);
-  }, [selectedMainUnit]);
+    if (selectedMainUnit === 'Semua') return units;
+    return units.filter((u) => u.type === selectedMainUnit);
+  }, [units, selectedMainUnit]);
 
   const selectedUnitMeta = useMemo(
-    () => UNIT_CATALOG.find((u) => u.name === selectedUnit),
-    [selectedUnit]
+    () => units.find((u) => u.name === selectedUnit),
+    [units, selectedUnit]
   );
+
+  useEffect(() => {
+    if (filteredSubUnits.length === 0) {
+      if (selectedUnit !== '') setSelectedUnit('');
+    } else if (!filteredSubUnits.some((u) => u.name === selectedUnit)) {
+      setSelectedUnit(filteredSubUnits[0].name);
+    }
+  }, [filteredSubUnits, selectedUnit]);
 
   function handleMainUnitChange(nextMain: 'Semua' | KategoriUnit) {
     setSelectedMainUnit(nextMain);
     if (nextMain !== 'Semua') {
-      const valid = UNIT_CATALOG.filter((u) => u.type === nextMain);
-      if (!valid.some((u) => u.name === selectedUnit) && valid[0]) {
-        setSelectedUnit(valid[0].name);
+      const valid = units.filter((u) => u.type === nextMain);
+      if (!valid.some((u) => u.name === selectedUnit)) {
+        setSelectedUnit(valid[0]?.name || '');
       }
     }
   }
 
   useEffect(() => {
+    if (!selectedUnit) {
+      setTopics([]);
+      setPdfData('');
+      setPdfName('');
+      return;
+    }
     const unitRows = silibus.filter((s) => s.unit === selectedUnit);
     const merged: EditableTopic[] = MINGGU_OPTIONS.map((w) => {
       const found = unitRows.find((r) => r.week === w);
@@ -103,6 +113,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   }
 
   async function handleSaveSilibus() {
+    if (!selectedUnit) return;
     setSavingSilibus(true);
     setFeedback('');
     try {
@@ -122,7 +133,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   }
 
   async function handleUploadCarta(file?: File | null) {
-    if (!file) return;
+    if (!file || !selectedUnit) return;
     setUploadingCarta(true);
     setFeedback('');
     try {
@@ -176,7 +187,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
               className="px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
             >
               <option value="Semua">Semua Unit Utama</option>
-              {UNIT_UTAMA_LIST.map((cat) => (
+              {KATEGORI_UNIT_LIST.map((cat) => (
                 <option key={cat} value={cat}>
                   {cat}
                 </option>
@@ -195,13 +206,18 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
               id="silibus-sub-unit"
               value={selectedUnit}
               onChange={(e) => setSelectedUnit(e.target.value)}
-              className="px-3.5 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
+              disabled={filteredSubUnits.length === 0}
+              className="px-3.5 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white disabled:opacity-50"
             >
-              {filteredSubUnits.map((u) => (
-                <option key={u.name} value={u.name}>
-                  {u.name}
-                </option>
-              ))}
+              {filteredSubUnits.length === 0 ? (
+                <option value="">Tiada Unit Berdaftar</option>
+              ) : (
+                filteredSubUnits.map((u) => (
+                  <option key={u.name} value={u.name}>
+                    {u.name}
+                  </option>
+                ))
+              )}
             </select>
           </div>
         </div>
@@ -214,6 +230,16 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
         </div>
       )}
 
+      {!selectedUnit ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
+          <p className="text-sm font-semibold text-slate-900">
+            Tiada unit kokurikulum berdaftar bagi pilihan ini
+          </p>
+          <p className="text-xs text-slate-500 max-w-md mx-auto">
+            Sila masukkan senarai unit sekolah di menu <strong>Tetapan &amp; GAS</strong> atau muat naik data murid (Excel/CSV) di menu <strong>Data Murid</strong> terlebih dahulu.
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left 8 Cols: 12-Week Syllabus */}
         <section className="lg:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -241,7 +267,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
 
               <button
                 type="button"
-                disabled={savingSilibus}
+                disabled={savingSilibus || !selectedUnit}
                 onClick={handleSaveSilibus}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
               >
@@ -383,6 +409,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
           </label>
         </section>
       </div>
+      )}
     </div>
   );
 };

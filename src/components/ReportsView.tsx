@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -25,7 +25,7 @@ import {
   RekodKehadiran,
   REPORT_CATEGORY_OPTIONS,
   SchoolProfile,
-  UNIT_CATALOG,
+  UnitCatalogItem,
 } from '../types/ekoku';
 import { postEkokuAction } from '../services/ekokuApi';
 import { compressImageToBase64 } from '../utils/imageCompress';
@@ -36,6 +36,7 @@ interface ReportsViewProps {
   reports: LaporanOPR[];
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
+  units: UnitCatalogItem[];
   schoolProfile?: SchoolProfile;
   role: PerananPengguna;
   selectedReport: LaporanOPR | null;
@@ -56,6 +57,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   reports,
   ahli,
   kehadiran,
+  units,
   schoolProfile,
   role,
   selectedReport,
@@ -81,7 +83,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
   const [unitBesar, setUnitBesar] = useState<KategoriUnit>('Unit Beruniform');
   const [unit, setUnit] = useState(
-    UNIT_CATALOG.find((u) => u.type === 'Unit Beruniform')?.name || ''
+    () => units.find((u) => u.type === 'Unit Beruniform')?.name || ''
   );
   const [week, setWeek] = useState('Minggu 6');
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -106,7 +108,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const filteredSmallUnits = UNIT_CATALOG.filter((u) => u.type === unitBesar);
+  const filteredSmallUnits = units.filter((u) => u.type === unitBesar);
+
+  useEffect(() => {
+    if (!unit && filteredSmallUnits[0]) {
+      setUnit(filteredSmallUnits[0].name);
+    }
+  }, [unit, filteredSmallUnits]);
 
   const periodOptions =
     reportCategory === 'Laporan Perhimpunan Bulanan Kokurikulum'
@@ -128,8 +136,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   function handleChangeUnitBesar(nextCat: KategoriUnit) {
     setUnitBesar(nextCat);
-    const firstUnit = UNIT_CATALOG.find((u) => u.type === nextCat);
-    if (firstUnit) setUnit(firstUnit.name);
+    const firstUnit = units.find((u) => u.type === nextCat);
+    setUnit(firstUnit?.name || '');
   }
 
   const normalizeReportCategory = (cat?: string) =>
@@ -237,11 +245,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         );
         return;
       }
-    } else if ((isWeeklyReport && !title.trim()) || !summary.trim() || !teacher.trim()) {
+    } else if (!unit.trim() || (isWeeklyReport && !title.trim()) || !summary.trim() || !teacher.trim()) {
       setFormError(
         isWeeklyReport
-          ? 'Sila lengkapkan tajuk aktiviti, ringkasan pelaksanaan aktiviti dan nama guru penasihat.'
-          : 'Sila lengkapkan ringkasan pelaksanaan aktiviti dan nama guru bertugas.'
+          ? 'Sila lengkapkan nama unit, tajuk aktiviti, ringkasan pelaksanaan aktiviti dan nama guru penasihat.'
+          : 'Sila lengkapkan nama unit, ringkasan pelaksanaan aktiviti dan nama guru bertugas.'
       );
       return;
     }
@@ -249,16 +257,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setFormError('');
     setSubmitting(true);
     try {
+      const cleanUnit = unit.trim();
       const resolvedTitle =
         isWeeklyReport || isCompetitionReport
           ? title.trim()
-          : `${reportCategory} — ${unit} (${week})`;
+          : `${reportCategory} — ${cleanUnit} (${week})`;
 
       await postEkokuAction('SUBMIT_REPORT', {
         id: Date.now(),
         reportCategory,
         type: isCompetitionReport ? 'Pertandingan / Program' : unitBesar,
-        unit: isCompetitionReport ? `Peringkat ${week}` : unit,
+        unit: isCompetitionReport ? `Peringkat ${week}` : cleanUnit,
         week,
         date,
         attendance: isWeeklyReport ? buildFormattedAttendance() : '-',
@@ -1000,22 +1009,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <label className="block text-xs font-medium text-slate-700 mb-1">
                       2. Unit Kecil ({unitBesar})
                     </label>
-                    <select
+                    <input
+                      type="text"
+                      list="opr-sub-unit-list"
                       value={unit}
                       onChange={(e) => setUnit(e.target.value)}
+                      placeholder="Pilih atau taip nama unit..."
+                      required
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                    >
+                    />
+                    <datalist id="opr-sub-unit-list">
                       {isAssemblyReport && (
-                        <option value="Semua Unit (Perhimpunan Sekolah)">
-                          Semua Unit (Perhimpunan Sekolah)
-                        </option>
+                        <option value="Semua Unit (Perhimpunan Sekolah)" />
                       )}
                       {filteredSmallUnits.map((u) => (
-                        <option key={u.name} value={u.name}>
-                          {u.name}
-                        </option>
+                        <option key={u.name} value={u.name} />
                       ))}
-                    </select>
+                    </datalist>
                   </div>
 
                   <div>

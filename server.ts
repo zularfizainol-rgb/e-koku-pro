@@ -16,6 +16,10 @@ interface DatabaseState {
     schoolLogo: string;
     ts25Logo: string;
   };
+  units?: Array<{
+    name: string;
+    type: string;
+  }>;
   reports: Array<{
     id: number;
     reportCategory?: string;
@@ -66,6 +70,7 @@ interface DatabaseState {
     name: string;
     tahun: string;
     kelas: string;
+    kategori?: string;
     unit: string;
     jawatan: string;
     skorJawatan: number;
@@ -82,6 +87,27 @@ interface DatabaseState {
   }>;
 }
 
+const VALID_KATEGORI_SET = new Set([
+  'Unit Beruniform',
+  'Kelab & Persatuan',
+  'Sukan & Permainan',
+  'Rumah Sukan',
+]);
+
+function upsertUnitEntry(db: DatabaseState, rawName?: string, rawType?: string) {
+  const name = String(rawName || '').trim();
+  const type = String(rawType || '').trim();
+  if (!name || !VALID_KATEGORI_SET.has(type)) return;
+  if (name === 'Semua Unit (Perhimpunan Sekolah)' || name.toLowerCase().startsWith('peringkat ')) return;
+  if (!Array.isArray(db.units)) db.units = [];
+  const idx = db.units.findIndex((u) => u.name.trim().toLowerCase() === name.toLowerCase());
+  if (idx !== -1) {
+    db.units[idx] = { name, type };
+  } else {
+    db.units.push({ name, type });
+  }
+}
+
 function buildSeedDatabase(): DatabaseState {
   return {
     schoolProfile: {
@@ -90,116 +116,8 @@ function buildSeedDatabase(): DatabaseState {
       schoolLogo: '',
       ts25Logo: '',
     },
-    reports: [
-      {
-        id: 20260301,
-        type: 'Unit Beruniform',
-        unit: 'Pengakap',
-        week: 'Minggu 3',
-        date: '2026-02-18',
-        attendance: '38 / 40 Murid',
-        pikebm: 'Bisik-Bisik',
-        kbat: 'Mengaplikasi',
-        title: 'Bengkel Ikatan & Simpulan Asas serta Pemasangan Khemah Dome',
-        summary:
-          'Murid dibahagikan kepada 6 sekawan untuk mempraktikkan simpulan buku sila, tindih kasih dan bunga geti sebelum memasang khemah dome secara berkumpulan di padang sekolah.',
-        impact:
-          '95% ahli berjaya menyiapkan ikatan asas dengan kemas dan menegakkan khemah dalam masa 18 minit mengikut piawaian keselamatan.',
-        teacher: 'Cikgu Ahmad Faizal bin Ramli',
-        status: 'Disahkan',
-        verifiedBy: 'Pn. Hajah Rosnah binti Ismail (GPK Kokurikulum)',
-        verifiedDate: '2026-02-20',
-        customImages: [
-          '/src/assets/images/opr_pengakap_khemah_1796130903963.jpg',
-          '',
-          '',
-          '',
-          '',
-          '',
-        ],
-      },
-      {
-        id: 20260302,
-        type: 'Kelab & Persatuan',
-        unit: 'Kelab STEM & Robotik',
-        week: 'Minggu 4',
-        date: '2026-02-25',
-        attendance: '28 / 30 Murid',
-        pikebm: 'Akhbar Pembuka Minda',
-        kbat: 'Mencipta',
-        title: 'Pengaturcaraan Sensor Ultrasonik Robot Pengesan Halangan',
-        summary:
-          'Ahli kelab menyambung modul mikropengawal serta sensor ultrasonik HC-SR04 dan menulis logik blok bagi mengelak halangan di laluan ujian makmal STEM.',
-        impact:
-          'Semua 7 kumpulan berjaya menguji prototaip robot dengan jarak pengesanan tepat pada julat 15 cm hingga 25 cm.',
-        teacher: 'Cikgu Nurul Hidayah binti Aziz',
-        status: 'Menunggu Pengesahan',
-        verifiedBy: '',
-        verifiedDate: '',
-        customImages: [
-          '/src/assets/images/opr_robotik_stem_1796130904324.jpg',
-          '',
-          '',
-          '',
-          '',
-          '',
-        ],
-      },
-      {
-        id: 20260303,
-        type: 'Sukan & Permainan',
-        unit: 'Bola Sepak',
-        week: 'Minggu 4',
-        date: '2026-02-26',
-        attendance: '32 / 34 Murid',
-        pikebm: 'Sketsa Spontan',
-        kbat: 'Menganalisis',
-        title: 'Latihan Ketangkasan Gelecek Kon & Hantaran Jarak Dekat',
-        summary:
-          'Sesi pemanasan badan diikuti latihan kawalan bola melalui litar kon zig-zag dan permainan kecil 5 lawan 5 bagi mengukuhkan komunikasi pasukan.',
-        impact:
-          'Ketepatan hantaran satu sentuhan meningkat ketara dan 100% pemain mematuhi etika kesukanan sepanjang perlawanan latihan.',
-        teacher: 'Cikgu Mohd Hafizuddin bin Salleh',
-        status: 'Disahkan',
-        verifiedBy: 'En. Zulkarnain bin Yusof (SU Kokurikulum)',
-        verifiedDate: '2026-02-27',
-        customImages: [
-          '/src/assets/images/opr_bola_sepak_1796130904418.jpg',
-          '',
-          '',
-          '',
-          '',
-          '',
-        ],
-      },
-      {
-        id: 20260304,
-        type: 'Unit Beruniform',
-        unit: 'Bulan Sabit Merah Malaysia',
-        week: 'Minggu 5',
-        date: '2026-03-04',
-        attendance: '34 / 36 Murid',
-        pikebm: 'Bicara Berirama',
-        kbat: 'Menilai',
-        title: 'Amali Balutan Anduh Tiga Segi & Rawatan Kecederaan Ringan',
-        summary:
-          'Simulasi kes kecemasan kecil di padang sekolah dengan fokus kepada teknik balutan anduh besar, anduh kecil dan pengurusan luka melecet.',
-        impact:
-          'Ahli Tahun 5 dan Tahun 6 dapat mendemonstrasikan balutan anduh lengan yang stabil dan kemas secara berpasangan.',
-        teacher: 'Cikgu Siti Aisyah binti Mansor',
-        status: 'Menunggu Pengesahan',
-        verifiedBy: '',
-        verifiedDate: '',
-        customImages: [
-          '/src/assets/images/opr_bsmm_pertolongan_1796130904730.jpg',
-          '',
-          '',
-          '',
-          '',
-          '',
-        ],
-      },
-    ],
+    units: [],
+    reports: [],
     takwim: [
       {
         id: 1,
@@ -211,131 +129,25 @@ function buildSeedDatabase(): DatabaseState {
       },
       {
         id: 2,
-        date: '2026-02-18',
-        title: 'Perjumpaan Mingguan 3 — Unit Beruniform (Ikatan & Khemah)',
-        cat: 'Perjumpaan Mingguan',
-        status: 'Selesai',
-        linkedId: 20260301,
-      },
-      {
-        id: 3,
-        date: '2026-02-25',
-        title: 'Perjumpaan Mingguan 4 — Kelab & Persatuan (Bengkel STEM)',
-        cat: 'Perjumpaan Mingguan',
-        status: 'Selesai',
-        linkedId: 20260302,
-      },
-      {
-        id: 4,
-        date: '2026-03-14',
-        title: 'Kejohanan Bola Sepak & Bola Jaring MSSD Peringkat Zon',
-        cat: 'Pertandingan / Karnival',
+        date: '2026-03-09',
+        title: 'Perhimpunan Bulanan Kokurikulum Sekolah',
+        cat: 'Perhimpunan Bulanan',
         status: 'Dirancang',
         linkedId: null,
       },
       {
-        id: 5,
+        id: 3,
         date: '2026-04-17',
         title: 'Perkhemahan Perdana Unit Beruniform Peringkat Sekolah 2026',
         cat: 'Perkhemahan / Kursus',
         status: 'Dirancang',
         linkedId: null,
       },
-      {
-        id: 6,
-        date: '2026-03-09',
-        title: 'Perhimpunan Bulanan Kokurikulum — Unit Beruniform Pengakap',
-        cat: 'Perhimpunan Bulanan',
-        status: 'Dirancang',
-        linkedId: null,
-      },
     ],
-    silibus: [
-      { unit: 'Pengakap', week: 'Minggu 1', topic: 'Mesyuarat Agung & Pengenalan Persetiaan Pengakap', skill: 'Kepimpinan & Protokol', done: true, pdfUrl: '' },
-      { unit: 'Pengakap', week: 'Minggu 2', topic: 'Laung Agung, Hormat Pengakap & Sejarah Kepengakapan', skill: 'Disiplin & Kawad', done: true, pdfUrl: '' },
-      { unit: 'Pengakap', week: 'Minggu 3', topic: 'Ikatan Buku Sila, Tindih Kasih & Pemasangan Khemah', skill: 'Kemahiran Perkhemahan', done: true, pdfUrl: '' },
-      { unit: 'Pengakap', week: 'Minggu 4', topic: 'Asas Kompas & Pandu Arah (Orienteering)', skill: 'Navigasi Luar', done: false, pdfUrl: '' },
-      { unit: 'Pengakap', week: 'Minggu 5', topic: 'Pertolongan Cemas Asas & Balutan Anduh', skill: 'Keselamatan', done: false, pdfUrl: '' },
-      { unit: 'Pengakap', week: 'Minggu 6', topic: 'Masakan Rimba & Pengurusan Tapak Perkhemahan', skill: 'Ikhtiar Hidup', done: false, pdfUrl: '' },
-      { unit: 'Kelab STEM & Robotik', week: 'Minggu 1', topic: 'Pelantikan AJK & Keselamatan Makmal STEM', skill: 'Pengurusan Organisasi', done: true, pdfUrl: '' },
-      { unit: 'Kelab STEM & Robotik', week: 'Minggu 2', topic: 'Asas Litar Elektrik, LED & Breadboard', skill: 'Elektronik Asas', done: true, pdfUrl: '' },
-      { unit: 'Kelab STEM & Robotik', week: 'Minggu 3', topic: 'Pengenalan Mikropengawal & Pengaturcaraan Blok', skill: 'Pemikiran Komputasional', done: true, pdfUrl: '' },
-      { unit: 'Kelab STEM & Robotik', week: 'Minggu 4', topic: 'Integrasi Sensor Ultrasonik Pengesan Halangan', skill: 'Robotik & Automasi', done: true, pdfUrl: '' },
-    ],
+    silibus: [],
     carta: [],
-    ahli: [
-      { studentId: 'M2601', noIc: '140214105121', name: 'Muhammad Danish Hakim bin Azlan', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Pengakap', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'L' },
-      { studentId: 'M2602', noIc: '140522105432', name: 'Nurul Izzah binti Kamarulzaman', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Pengakap', jawatan: 'Setiausaha', skorJawatan: 8, jantina: 'P' },
-      { studentId: 'M2603', noIc: '150311105211', name: 'Aiman Hakimi bin Rosli', tahun: 'Tahun 5', kelas: '5 Cerdas', unit: 'Pengakap', jawatan: 'Bendahari', skorJawatan: 8, jantina: 'L' },
-      { studentId: 'M2604', noIc: '150719105322', name: 'Putri Balqis binti Razak', tahun: 'Tahun 5', kelas: '5 Bestari', unit: 'Pengakap', jawatan: 'AJK', skorJawatan: 6, jantina: 'P' },
-      { studentId: 'M2605', noIc: '160108105143', name: 'Harith Iskandar bin Nordin', tahun: 'Tahun 4', kelas: '4 Amanah', unit: 'Pengakap', jawatan: 'Ahli Aktif', skorJawatan: 4, jantina: 'L' },
-      { studentId: 'M2606', noIc: '140812105511', name: 'Tan Wei Ming', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Kelab STEM & Robotik', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'L' },
-      { studentId: 'M2607', noIc: '141103105624', name: 'Kavitha a/p Subramaniam', tahun: 'Tahun 6', kelas: '6 Cerdas', unit: 'Kelab STEM & Robotik', jawatan: 'Naib Pengerusi', skorJawatan: 8, jantina: 'P' },
-      { studentId: 'M2608', noIc: '150427105742', name: 'Syafiqah Damia binti Halim', tahun: 'Tahun 5', kelas: '5 Bestari', unit: 'Kelab STEM & Robotik', jawatan: 'Setiausaha', skorJawatan: 8, jantina: 'P' },
-      { studentId: 'M2609', noIc: '140618105819', name: 'Irfan Zaki bin Zamri', tahun: 'Tahun 6', kelas: '6 Amanah', unit: 'Bola Sepak', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'L' },
-      { studentId: 'M2610', noIc: '150902105913', name: 'Adam Mikhail bin Firdaus', tahun: 'Tahun 5', kelas: '5 Cerdas', unit: 'Bola Sepak', jawatan: 'AJK', skorJawatan: 6, jantina: 'L' },
-      { studentId: 'M2611', noIc: '141225105248', name: 'Nur Sofia binti Mazlan', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Bulan Sabit Merah Malaysia', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'P' },
-      { studentId: 'M2612', noIc: '151014105337', name: 'Daniel Chong', tahun: 'Tahun 5', kelas: '5 Amanah', unit: 'Bulan Sabit Merah Malaysia', jawatan: 'Bendahari', skorJawatan: 8, jantina: 'L' },
-      { studentId: 'M2601', noIc: '140214105121', name: 'Muhammad Danish Hakim bin Azlan', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Rumah Merah', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'L' },
-      { studentId: 'M2602', noIc: '140522105432', name: 'Nurul Izzah binti Kamarulzaman', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Rumah Merah', jawatan: 'Setiausaha', skorJawatan: 8, jantina: 'P' },
-      { studentId: 'M2603', noIc: '150311105211', name: 'Aiman Hakimi bin Rosli', tahun: 'Tahun 5', kelas: '5 Cerdas', unit: 'Rumah Merah', jawatan: 'Ahli Aktif', skorJawatan: 4, jantina: 'L' },
-      { studentId: 'M2604', noIc: '150719105322', name: 'Putri Balqis binti Razak', tahun: 'Tahun 5', kelas: '5 Bestari', unit: 'Rumah Biru', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'P' },
-      { studentId: 'M2605', noIc: '160108105143', name: 'Harith Iskandar bin Nordin', tahun: 'Tahun 4', kelas: '4 Amanah', unit: 'Rumah Biru', jawatan: 'Ahli Aktif', skorJawatan: 4, jantina: 'L' },
-      { studentId: 'M2606', noIc: '140812105511', name: 'Tan Wei Ming', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Rumah Biru', jawatan: 'Bendahari', skorJawatan: 8, jantina: 'L' },
-      { studentId: 'M2607', noIc: '141103105624', name: 'Kavitha a/p Subramaniam', tahun: 'Tahun 6', kelas: '6 Cerdas', unit: 'Rumah Hijau', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'P' },
-      { studentId: 'M2608', noIc: '150427105742', name: 'Syafiqah Damia binti Halim', tahun: 'Tahun 5', kelas: '5 Bestari', unit: 'Rumah Hijau', jawatan: 'Setiausaha', skorJawatan: 8, jantina: 'P' },
-      { studentId: 'M2609', noIc: '140618105819', name: 'Irfan Zaki bin Zamri', tahun: 'Tahun 6', kelas: '6 Amanah', unit: 'Rumah Hijau', jawatan: 'AJK', skorJawatan: 6, jantina: 'L' },
-      { studentId: 'M2610', noIc: '150902105913', name: 'Adam Mikhail bin Firdaus', tahun: 'Tahun 5', kelas: '5 Cerdas', unit: 'Rumah Kuning', jawatan: 'Pengerusi', skorJawatan: 10, jantina: 'L' },
-      { studentId: 'M2611', noIc: '141225105248', name: 'Nur Sofia binti Mazlan', tahun: 'Tahun 6', kelas: '6 Bestari', unit: 'Rumah Kuning', jawatan: 'Setiausaha', skorJawatan: 8, jantina: 'P' },
-      { studentId: 'M2612', noIc: '151014105337', name: 'Daniel Chong', tahun: 'Tahun 5', kelas: '5 Amanah', unit: 'Rumah Kuning', jawatan: 'Bendahari', skorJawatan: 8, jantina: 'L' },
-    ],
-    kehadiran: [
-      {
-        unit: 'Pengakap',
-        week: 'Minggu 1',
-        date: '2026-01-21',
-        totalAhli: 5,
-        totalHadir: 5,
-        absentIds: [],
-        absentNames: '',
-      },
-      {
-        unit: 'Pengakap',
-        week: 'Minggu 2',
-        date: '2026-02-04',
-        totalAhli: 5,
-        totalHadir: 4,
-        absentIds: ['M2605'],
-        absentNames: 'Harith Iskandar bin Nordin',
-      },
-      {
-        unit: 'Pengakap',
-        week: 'Minggu 3',
-        date: '2026-02-18',
-        totalAhli: 5,
-        totalHadir: 5,
-        absentIds: [],
-        absentNames: '',
-      },
-      {
-        unit: 'Kelab STEM & Robotik',
-        week: 'Minggu 4',
-        date: '2026-02-25',
-        totalAhli: 3,
-        totalHadir: 3,
-        absentIds: [],
-        absentNames: '',
-      },
-      {
-        unit: 'Rumah Merah',
-        week: 'Minggu 1',
-        date: '2026-02-11',
-        totalAhli: 3,
-        totalHadir: 3,
-        absentIds: [],
-        absentNames: '',
-      },
-    ],
+    ahli: [],
+    kehadiran: [],
   };
 }
 
@@ -348,50 +160,8 @@ function ensureStorage() {
   }
   try {
     const existing = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) as DatabaseState;
-    let changed = false;
-    const seed = buildSeedDatabase();
-    const rumahUnits = new Set(['Rumah Merah', 'Rumah Biru', 'Rumah Hijau', 'Rumah Kuning']);
-    const hasRumah = existing.ahli?.some((a) => rumahUnits.has(a.unit));
-    if (!hasRumah) {
-      const seedRumahAhli = seed.ahli.filter((a) => rumahUnits.has(a.unit));
-      const existingIds = new Set((existing.ahli || []).map((a) => a.studentId));
-      const matchingSeed = seedRumahAhli.filter((a) => existingIds.has(a.studentId));
-      if (matchingSeed.length > 0) {
-        existing.ahli = [...(existing.ahli || []), ...matchingSeed];
-        if (!existing.kehadiran?.some((k) => rumahUnits.has(k.unit))) {
-          existing.kehadiran = [
-            ...(existing.kehadiran || []),
-            ...seed.kehadiran.filter((k) => rumahUnits.has(k.unit)),
-          ];
-        }
-        changed = true;
-      }
-    }
-    const seedIcByStudentId = new Map<string, string>();
-    for (const s of seed.ahli) {
-      if (s.noIc) seedIcByStudentId.set(s.studentId, s.noIc);
-    }
-    if (Array.isArray(existing.ahli)) {
-      for (const a of existing.ahli) {
-        if (!a.noIc && seedIcByStudentId.has(a.studentId)) {
-          a.noIc = seedIcByStudentId.get(a.studentId);
-          changed = true;
-        }
-      }
-    }
-    if (
-      Array.isArray(existing.takwim) &&
-      existing.takwim.length <= 5 &&
-      !existing.takwim.some((t) => t.cat === 'Perhimpunan Bulanan')
-    ) {
-      const seedBulanan = seed.takwim.find((t) => t.cat === 'Perhimpunan Bulanan');
-      if (seedBulanan) {
-        existing.takwim.push(seedBulanan);
-        existing.takwim.sort((a, b) => a.date.localeCompare(b.date));
-        changed = true;
-      }
-    }
-    if (changed) {
+    if (!Array.isArray(existing.units)) {
+      existing.units = [];
       fs.writeFileSync(DB_FILE, JSON.stringify(existing, null, 2), 'utf-8');
     }
   } catch {
@@ -449,6 +219,7 @@ async function startServer() {
           schoolLogo: '',
           ts25Logo: '',
         },
+        units: Array.isArray(db.units) ? db.units : [],
         reports: [...db.reports].sort((a, b) => b.id - a.id),
         takwim: db.takwim,
         silibus: db.silibus,
@@ -465,6 +236,38 @@ async function startServer() {
     try {
       const { action, data } = req.body || {};
       const db = readDb();
+
+      if (action === 'SAVE_UNIT') {
+        upsertUnitEntry(db, data?.name, data?.type);
+        writeDb(db);
+        res.json({ status: 'success', units: db.units || [], message: 'Unit kokurikulum disimpan.' });
+        return;
+      }
+
+      if (action === 'SAVE_UNITS') {
+        const incoming = Array.isArray(data) ? data : [];
+        for (const item of incoming) {
+          upsertUnitEntry(db, item?.name, item?.type);
+        }
+        writeDb(db);
+        res.json({ status: 'success', units: db.units || [], message: 'Senarai unit kokurikulum dikemas kini.' });
+        return;
+      }
+
+      if (action === 'DELETE_UNIT') {
+        const targetName = String(data?.name || '').trim().toLowerCase();
+        db.units = (db.units || []).filter((u) => u.name.trim().toLowerCase() !== targetName);
+        writeDb(db);
+        res.json({ status: 'success', units: db.units, message: 'Unit dipadam daripada senarai.' });
+        return;
+      }
+
+      if (action === 'CLEAR_UNITS') {
+        db.units = [];
+        writeDb(db);
+        res.json({ status: 'success', units: [], message: 'Semua senarai unit sekolah telah dikosongkan.' });
+        return;
+      }
 
       if (action === 'SUBMIT_REPORT') {
         const rep = data;
@@ -498,6 +301,9 @@ async function startServer() {
           verifiedDate: '',
           customImages: imgUrls,
         };
+        if (newReport.reportCategory !== 'Laporan Pertandingan / Program') {
+          upsertUnitEntry(db, newReport.unit, newReport.type);
+        }
         db.reports.unshift(newReport);
         writeDb(db);
         res.json({
@@ -630,12 +436,14 @@ async function startServer() {
         const idx = db.ahli.findIndex(
           (a) => String(a.studentId) === String(m.studentId) && a.unit === m.unit
         );
+        const kategoriVal = m.kategori ? String(m.kategori).trim() : idx !== -1 ? db.ahli[idx].kategori : undefined;
         const record = {
           studentId: String(m.studentId),
           noIc: m.noIc ? String(m.noIc).trim() : idx !== -1 ? db.ahli[idx].noIc : undefined,
           name: String(m.name),
           tahun: String(m.tahun),
           kelas: String(m.kelas),
+          kategori: kategoriVal,
           unit: String(m.unit),
           jawatan: String(m.jawatan),
           skorJawatan: Number(m.skorJawatan || 2),
@@ -646,6 +454,7 @@ async function startServer() {
         } else {
           db.ahli.push(record);
         }
+        upsertUnitEntry(db, record.unit, record.kategori);
         writeDb(db);
         res.json({ status: 'success', message: 'Maklumat ahli & jawatan berjaya disimpan!' });
         return;
@@ -660,12 +469,14 @@ async function startServer() {
           const idx = db.ahli.findIndex(
             (a) => String(a.studentId) === String(m.studentId) && a.unit === m.unit
           );
+          const kategoriVal = m.kategori ? String(m.kategori).trim() : idx !== -1 ? db.ahli[idx].kategori : undefined;
           const record = {
             studentId: String(m.studentId).trim(),
             noIc: m.noIc ? String(m.noIc).trim() : idx !== -1 ? db.ahli[idx].noIc : undefined,
             name: String(m.name).trim(),
             tahun: String(m.tahun || 'Tahun 6').trim(),
             kelas: String(m.kelas || '').trim(),
+            kategori: kategoriVal,
             unit: String(m.unit).trim(),
             jawatan: String(m.jawatan || 'Ahli Biasa').trim(),
             skorJawatan: Number(m.skorJawatan || 2),
@@ -678,6 +489,7 @@ async function startServer() {
             db.ahli.push(record);
             inserted++;
           }
+          upsertUnitEntry(db, record.unit, record.kategori);
         }
         writeDb(db);
         res.json({

@@ -74,6 +74,7 @@ export interface AhliJawatan {
   name: string;
   tahun: string;
   kelas: string;
+  kategori?: KategoriUnit | string;
   unit: string;
   jawatan: string;
   skorJawatan: number;
@@ -110,10 +111,23 @@ export interface RekodKehadiran {
   absentNames: string;
 }
 
+export interface UnitCatalogItem {
+  name: string;
+  type: KategoriUnit;
+}
+
+export const KATEGORI_UNIT_LIST: KategoriUnit[] = [
+  'Unit Beruniform',
+  'Kelab & Persatuan',
+  'Sukan & Permainan',
+  'Rumah Sukan',
+];
+
 export interface EkokuDataset {
   status: 'success' | 'error';
   message?: string;
   schoolProfile?: SchoolProfile;
+  units?: UnitCatalogItem[];
   reports: LaporanOPR[];
   takwim: TakwimItem[];
   silibus: SilibusRow[];
@@ -122,27 +136,7 @@ export interface EkokuDataset {
   kehadiran: RekodKehadiran[];
 }
 
-export interface UnitCatalogItem {
-  name: string;
-  type: KategoriUnit;
-}
-
-export const UNIT_CATALOG: UnitCatalogItem[] = [
-  { name: 'Pengakap', type: 'Unit Beruniform' },
-  { name: 'Bulan Sabit Merah Malaysia', type: 'Unit Beruniform' },
-  { name: 'Kadet Remaja Sekolah', type: 'Unit Beruniform' },
-  { name: 'Puteri Islam', type: 'Unit Beruniform' },
-  { name: 'Kelab STEM & Robotik', type: 'Kelab & Persatuan' },
-  { name: 'Persatuan Bahasa Melayu', type: 'Kelab & Persatuan' },
-  { name: 'Kelab Alam Sekitar', type: 'Kelab & Persatuan' },
-  { name: 'Bola Sepak', type: 'Sukan & Permainan' },
-  { name: 'Bola Jaring', type: 'Sukan & Permainan' },
-  { name: 'Badminton', type: 'Sukan & Permainan' },
-  { name: 'Rumah Merah', type: 'Rumah Sukan' },
-  { name: 'Rumah Biru', type: 'Rumah Sukan' },
-  { name: 'Rumah Hijau', type: 'Rumah Sukan' },
-  { name: 'Rumah Kuning', type: 'Rumah Sukan' },
-];
+export const UNIT_CATALOG: UnitCatalogItem[] = [];
 
 export const MINGGU_OPTIONS = Array.from({ length: 12 }, (_, i) => `Minggu ${i + 1}`);
 

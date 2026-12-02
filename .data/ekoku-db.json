@@ -1,0 +1,40 @@
+{
+  "schoolProfile": {
+    "schoolName": "Sekolah Kebangsaan Taman Seri Ilmu (TS25)",
+    "schoolCode": "BBA8201",
+    "schoolLogo": "",
+    "ts25Logo": ""
+  },
+  "units": [],
+  "reports": [],
+  "takwim": [
+    {
+      "id": 1,
+      "date": "2026-01-21",
+      "title": "Mesyuarat Agung Pemilihan AJK Semua Unit Kokurikulum",
+      "cat": "Mesyuarat Agung / Penyelarasan",
+      "status": "Selesai",
+      "linkedId": null
+    },
+    {
+      "id": 2,
+      "date": "2026-03-09",
+      "title": "Perhimpunan Bulanan Kokurikulum Sekolah",
+      "cat": "Perhimpunan Bulanan",
+      "status": "Dirancang",
+      "linkedId": null
+    },
+    {
+      "id": 3,
+      "date": "2026-04-17",
+      "title": "Perkhemahan Perdana Unit Beruniform Peringkat Sekolah 2026",
+      "cat": "Perkhemahan / Kursus",
+      "status": "Dirancang",
+      "linkedId": null
+    }
+  ],
+  "silibus": [],
+  "carta": [],
+  "ahli": [],
+  "kehadiran": []
+}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   AlertCircle,
@@ -14,28 +14,42 @@ import {
   Save,
   FileCode2,
   ExternalLink,
+  Layers,
+  Plus,
 } from 'lucide-react';
 import {
   BackendMode,
   DEFAULT_SCHOOL_PROFILE,
   getBackendMode,
   getSavedGasUrl,
+  postEkokuAction,
   saveGasUrl,
   saveSchoolProfile,
   setBackendMode,
   testGasConnection,
 } from '../services/ekokuApi';
-import { SchoolProfile } from '../types/ekoku';
+import {
+  KategoriUnit,
+  KATEGORI_UNIT_LIST,
+  SchoolProfile,
+  UnitCatalogItem,
+} from '../types/ekoku';
 import { compressImageToBase64 } from '../utils/imageCompress';
 import { GAS_SCRIPT_TEMPLATE } from '../utils/gasTemplate';
 import { getImageCandidates } from '../utils/driveImageUrl';
 
 interface SettingsGasViewProps {
   schoolProfile?: SchoolProfile;
+  units: UnitCatalogItem[];
   onConfigUpdated: () => Promise<void>;
 }
 
 const SHEET_SCHEMA = [
+  {
+    sheet: 'Unit_Kokurikulum',
+    columns: 'name, type',
+    desc: 'Senarai rasmi unit sekolah mengikut 4 kategori (Unit Beruniform, Kelab & Persatuan, Sukan & Permainan, Rumah Sukan).',
+  },
   {
     sheet: 'Laporan_OPR',
     columns:
@@ -59,8 +73,9 @@ const SHEET_SCHEMA = [
   },
   {
     sheet: 'Ahli_Jawatan',
-    columns: 'studentId, noIc, name, tahun, kelas, unit, jawatan, skorJawatan, jantina',
-    desc: 'Daftar ahli murid, No. IC (semakan ibu bapa) dan jawatan PAJSK.',
+    columns:
+      'studentId, noIc, name, tahun, kelas, unit, jawatan, skorJawatan, jantina, kategori',
+    desc: 'Daftar ahli murid, No. IC (semakan ibu bapa), kategori unit dan jawatan PAJSK.',
   },
   {
     sheet: 'Rekod_Kehadiran',
@@ -76,6 +91,7 @@ const SHEET_SCHEMA = [
 
 export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
   schoolProfile,
+  units,
   onConfigUpdated,
 }) => {
   // School profile state
@@ -92,6 +108,24 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  // School unit management state
+  const [newUnitKategori, setNewUnitKategori] =
+    useState<KategoriUnit>('Unit Beruniform');
+  const [newUnitNames, setNewUnitNames] = useState('');
+  const [savingUnits, setSavingUnits] = useState(false);
+  const [confirmClearAllUnits, setConfirmClearAllUnits] = useState(false);
+  const [unitFeedback, setUnitFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const groupedUnits = useMemo(() => {
+    return KATEGORI_UNIT_LIST.map((cat) => ({
+      cat,
+      items: units.filter((u) => u.type === cat),
+    }));
+  }, [units]);
 
   // GAS & mode state
   const [mode, setMode] = useState<BackendMode>(getBackendMode());
@@ -153,6 +187,88 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
       });
     } finally {
       setSavingSchool(false);
+    }
+  }
+
+  async function handleAddUnits(e: React.FormEvent) {
+    e.preventDefault();
+    setUnitFeedback(null);
+    const parsedNames = Array.from(
+      new Set(
+        newUnitNames
+          .split(/[,\n]+/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+      )
+    );
+    if (parsedNames.length === 0) {
+      setUnitFeedback({
+        type: 'error',
+        text: 'Sila masukkan sekurang-kurangnya satu nama unit kokurikulum sekolah.',
+      });
+      return;
+    }
+
+    setSavingUnits(true);
+    try {
+      await postEkokuAction(
+        'SAVE_UNITS',
+        parsedNames.map((name) => ({ name, type: newUnitKategori }))
+      );
+      setNewUnitNames('');
+      await onConfigUpdated();
+      setUnitFeedback({
+        type: 'success',
+        text: `${parsedNames.length} unit berjaya disimpan di bawah kategori ${newUnitKategori}.`,
+      });
+    } catch (err) {
+      setUnitFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal menyimpan senarai unit.',
+      });
+    } finally {
+      setSavingUnits(false);
+    }
+  }
+
+  async function handleDeleteUnit(name: string) {
+    setUnitFeedback(null);
+    setSavingUnits(true);
+    try {
+      await postEkokuAction('DELETE_UNIT', { name });
+      await onConfigUpdated();
+      setUnitFeedback({
+        type: 'success',
+        text: `Unit "${name}" telah dipadam daripada senarai sekolah.`,
+      });
+    } catch (err) {
+      setUnitFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memadam unit.',
+      });
+    } finally {
+      setSavingUnits(false);
+    }
+  }
+
+  async function handleClearAllUnits() {
+    setUnitFeedback(null);
+    setSavingUnits(true);
+    try {
+      await postEkokuAction('CLEAR_UNITS', {});
+      setConfirmClearAllUnits(false);
+      await onConfigUpdated();
+      setUnitFeedback({
+        type: 'success',
+        text: 'Semua senarai unit berdaftar telah dikosongkan.',
+      });
+    } catch (err) {
+      setUnitFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengosongkan senarai unit.',
+      });
+    } finally {
+      setSavingUnits(false);
     }
   }
 
@@ -399,6 +515,167 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
           </button>
         </div>
       </form>
+
+      {/* SECTION 2: Pengurusan Senarai Unit Kokurikulum Sekolah */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <Layers className="w-5 h-5 text-[#0F3D5E] shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Senarai Unit Kokurikulum Sekolah
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Masukkan unit kokurikulum rasmi sekolah anda mengikut 4 kategori. Unit yang diisi di dalam Excel / Google Sheet murid juga akan dikenal pasti dan didaftarkan secara automatik.
+              </p>
+            </div>
+          </div>
+          <span className="text-xs font-mono-tabular font-semibold text-slate-600 shrink-0">
+            {units.length} Unit Berdaftar
+          </span>
+        </div>
+
+        {unitFeedback && (
+          <div
+            className={`flex items-start gap-2.5 p-3.5 rounded-lg border text-xs font-medium ${
+              unitFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            {unitFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            )}
+            <span>{unitFeedback.text}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleAddUnits} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="md:col-span-4">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Kategori Unit Utama
+            </label>
+            <select
+              value={newUnitKategori}
+              onChange={(e) => setNewUnitKategori(e.target.value as KategoriUnit)}
+              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+            >
+              {KATEGORI_UNIT_LIST.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-6">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Unit Sekolah (asingkan dengan koma untuk banyak unit)
+            </label>
+            <input
+              type="text"
+              value={newUnitNames}
+              onChange={(e) => setNewUnitNames(e.target.value)}
+              placeholder="cth: Pengakap, TKRS, Puteri Islam"
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+            />
+          </div>
+
+          <div className="md:col-span-2">
+            <button
+              type="submit"
+              disabled={savingUnits}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Tambah</span>
+            </button>
+          </div>
+        </form>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {groupedUnits.map((group) => (
+            <div
+              key={group.cat}
+              className="border border-slate-200 rounded-xl bg-slate-50/60 p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between border-b border-slate-200/80 pb-2">
+                <h3 className="text-xs font-bold text-slate-800">{group.cat}</h3>
+                <span className="text-[11px] font-mono-tabular text-slate-500">
+                  {group.items.length} unit
+                </span>
+              </div>
+
+              {group.items.length === 0 ? (
+                <p className="text-xs text-slate-400 py-2">
+                  Belum ada unit didaftarkan dalam kategori ini.
+                </p>
+              ) : (
+                <ul className="divide-y divide-slate-200/70">
+                  {group.items.map((u) => (
+                    <li
+                      key={u.name}
+                      className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="font-medium text-slate-800">{u.name}</span>
+                      <button
+                        type="button"
+                        disabled={savingUnits}
+                        onClick={() => handleDeleteUnit(u.name)}
+                        title={`Padam ${u.name}`}
+                        aria-label={`Padam ${u.name}`}
+                        className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {units.length > 0 && (
+          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-xs text-slate-500">
+              Padam semua unit untuk mula semula dengan senarai unit baharu.
+            </p>
+            {confirmClearAllUnits ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={savingUnits}
+                  onClick={() => setConfirmClearAllUnits(false)}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={savingUnits}
+                  onClick={handleClearAllUnits}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingUnits ? 'Mengosongkan...' : 'Sahkan Kosongkan Semua'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={savingUnits}
+                onClick={() => setConfirmClearAllUnits(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Kosongkan Semua Unit</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* SECTION 2: Panduan & Pautan Perkongsian Ramai Guru Serentak */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">

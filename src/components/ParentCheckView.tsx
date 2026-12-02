@@ -17,14 +17,16 @@ import {
   RekodKehadiran,
   resolveJantina,
   SchoolProfile,
-  UNIT_CATALOG,
+  UnitCatalogItem,
 } from '../types/ekoku';
 import { DEFAULT_SCHOOL_PROFILE, getBackendMode, getSavedGasUrl } from '../services/ekokuApi';
+import { deriveEffectiveUnitCatalog, findUnitKategori } from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface ParentCheckViewProps {
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
+  units?: UnitCatalogItem[];
   schoolProfile?: SchoolProfile;
   isParentPortal?: boolean;
 }
@@ -65,6 +67,7 @@ function normalizeIc(raw: string): string {
 export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
   ahli,
   kehadiran,
+  units,
   schoolProfile,
   isParentPortal = false,
 }) => {
@@ -72,6 +75,14 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
   const [submittedIc, setSubmittedIc] = useState<string | null>(null);
   const [validationMsg, setValidationMsg] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+
+  const effectiveUnits = useMemo(
+    () =>
+      units && units.length > 0
+        ? units
+        : deriveEffectiveUnitCatalog({ ahli, kehadiran }),
+    [units, ahli, kehadiran]
+  );
 
   // Build deduplicated student records with all 4 units & attendance stats
   const studentIndex = useMemo<StudentSummary[]>(() => {
@@ -92,16 +103,16 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
         existing.noIc = row.noIc;
       }
 
-      const unitMeta = UNIT_CATALOG.find((u) => u.name === row.unit);
-      if (unitMeta) {
+      if (row.unit.trim()) {
+        const resolvedCat = findUnitKategori(row.unit, effectiveUnits, row.kategori);
         const unitLogs = kehadiran.filter((k) => k.unit === row.unit);
         const totalSessions = unitLogs.length;
         const attended = unitLogs.filter(
           (k) => !k.absentIds.includes(row.studentId)
         ).length;
 
-        existing.units[unitMeta.type] = {
-          kategori: unitMeta.type,
+        existing.units[resolvedCat] = {
+          kategori: resolvedCat,
           unit: row.unit,
           jawatan: row.jawatan,
           skor: row.skorJawatan,
@@ -114,7 +125,7 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
     }
 
     return Array.from(map.values());
-  }, [ahli, kehadiran]);
+  }, [ahli, kehadiran, effectiveUnits]);
 
   const matchedStudent = useMemo(() => {
     if (!submittedIc) return null;

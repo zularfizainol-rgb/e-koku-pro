@@ -15,34 +15,31 @@ import {
   AhliJawatan,
   JAWATAN_PAJSK,
   KategoriUnit,
+  KATEGORI_UNIT_LIST,
   MINGGU_OPTIONS,
   RekodKehadiran,
   resolveJantina,
   SchoolProfile,
-  UNIT_CATALOG,
+  UnitCatalogItem,
 } from '../types/ekoku';
 import { DEFAULT_SCHOOL_PROFILE, postEkokuAction } from '../services/ekokuApi';
+import { findUnitKategori } from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface AttendancePajskViewProps {
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
+  units: UnitCatalogItem[];
   schoolProfile?: SchoolProfile;
   onRefresh: () => Promise<void>;
 }
 
 const ALIRAN_LIST = ['Tahun 4', 'Tahun 5', 'Tahun 6'] as const;
 
-const UNIT_UTAMA_LIST: KategoriUnit[] = [
-  'Unit Beruniform',
-  'Kelab & Persatuan',
-  'Sukan & Permainan',
-  'Rumah Sukan',
-];
-
 export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   ahli,
   kehadiran,
+  units,
   schoolProfile,
   onRefresh,
 }) => {
@@ -67,7 +64,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [tahun, setTahun] = useState('Tahun 4');
   const [kelas, setKelas] = useState('4 Bestari');
   const [jantina, setJantina] = useState<'L' | 'P'>('L');
-  const [memberUnit, setMemberUnit] = useState(UNIT_CATALOG[0].name);
+  const [memberKategori, setMemberKategori] = useState<KategoriUnit>('Unit Beruniform');
+  const [memberUnit, setMemberUnit] = useState(units[0]?.name || '');
   const [jawatan, setJawatan] = useState(JAWATAN_PAJSK[0].label);
   const [savingMember, setSavingMember] = useState(false);
   const [memberError, setMemberError] = useState('');
@@ -75,14 +73,14 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [deletingMember, setDeletingMember] = useState(false);
 
   const filteredSubUnits = useMemo(() => {
-    if (selectedMainUnit === 'Semua') return UNIT_CATALOG;
-    return UNIT_CATALOG.filter((u) => u.type === selectedMainUnit);
-  }, [selectedMainUnit]);
+    if (selectedMainUnit === 'Semua') return units;
+    return units.filter((u) => u.type === selectedMainUnit);
+  }, [units, selectedMainUnit]);
 
   function handleMainUnitChange(nextMain: 'Semua' | KategoriUnit) {
     setSelectedMainUnit(nextMain);
     if (nextMain !== 'Semua' && selectedUnit !== 'Semua') {
-      const unitMeta = UNIT_CATALOG.find((u) => u.name === selectedUnit);
+      const unitMeta = units.find((u) => u.name === selectedUnit);
       if (unitMeta?.type !== nextMain) {
         setSelectedUnit('Semua');
       }
@@ -99,11 +97,11 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     if (selectedUnit !== 'Semua') return new Set([selectedUnit]);
     if (selectedMainUnit !== 'Semua') {
       return new Set(
-        UNIT_CATALOG.filter((u) => u.type === selectedMainUnit).map((u) => u.name)
+        units.filter((u) => u.type === selectedMainUnit).map((u) => u.name)
       );
     }
     return null;
-  }, [selectedMainUnit, selectedUnit]);
+  }, [units, selectedMainUnit, selectedUnit]);
 
   const unitMembers = useMemo(
     () =>
@@ -230,17 +228,23 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
       setKelas(m.kelas);
       setJantina(resolveJantina(m.name, m.jantina));
       setMemberUnit(m.unit);
+      setMemberKategori(findUnitKategori(m.unit, units, m.kategori));
       setJawatan(m.jawatan);
     } else {
+      const defaultUnit =
+        selectedUnit !== 'Semua'
+          ? selectedUnit
+          : filteredSubUnits[0]?.name || '';
       setStudentId(`M${Math.floor(2600 + Math.random() * 900)}`);
       setStudentName('');
       setTahun('Tahun 4');
       setKelas('4 Bestari');
       setJantina('L');
-      setMemberUnit(
-        selectedUnit !== 'Semua'
-          ? selectedUnit
-          : filteredSubUnits[0]?.name || UNIT_CATALOG[0].name
+      setMemberUnit(defaultUnit);
+      setMemberKategori(
+        selectedMainUnit !== 'Semua'
+          ? selectedMainUnit
+          : findUnitKategori(defaultUnit, units)
       );
       setJawatan('Ahli Aktif');
     }
@@ -249,8 +253,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
   async function handleSaveMember(e: React.FormEvent) {
     e.preventDefault();
-    if (!studentId.trim() || !studentName.trim()) {
-      setMemberError('Sila masukkan ID murid dan nama penuh.');
+    if (!studentId.trim() || !studentName.trim() || !memberUnit.trim()) {
+      setMemberError('Sila masukkan ID murid, nama penuh dan nama unit kokurikulum.');
       return;
     }
     setSavingMember(true);
@@ -263,7 +267,8 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
         tahun,
         kelas: kelas.trim(),
         jantina,
-        unit: memberUnit,
+        unit: memberUnit.trim(),
+        kategori: memberKategori,
         jawatan,
         skorJawatan: skorObj?.skor ?? 2,
       });
@@ -355,7 +360,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                 className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
               >
                 <option value="Semua">Semua Unit Utama</option>
-                {UNIT_UTAMA_LIST.map((cat) => (
+                {KATEGORI_UNIT_LIST.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
@@ -728,7 +733,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                   className="w-full px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-lg bg-white"
                 >
                   <option value="Semua">Semua Unit Utama</option>
-                  {UNIT_UTAMA_LIST.map((cat) => (
+                  {KATEGORI_UNIT_LIST.map((cat) => (
                     <option key={cat} value={cat}>
                       {cat}
                     </option>
@@ -971,7 +976,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     ID Murid / No. APDM
@@ -986,19 +991,47 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Unit Kokurikulum
+                    Kategori Unit
                   </label>
                   <select
-                    value={memberUnit}
-                    onChange={(e) => setMemberUnit(e.target.value)}
+                    value={memberKategori}
+                    onChange={(e) => setMemberKategori(e.target.value as KategoriUnit)}
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
                   >
-                    {UNIT_CATALOG.map((u) => (
-                      <option key={u.name} value={u.name}>
-                        {u.name}
+                    {KATEGORI_UNIT_LIST.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
                       </option>
                     ))}
                   </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Unit Kokurikulum
+                  </label>
+                  <input
+                    type="text"
+                    list="att-member-units"
+                    value={memberUnit}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setMemberUnit(val);
+                      const matched = units.find(
+                        (u) => u.name.toLowerCase() === val.trim().toLowerCase()
+                      );
+                      if (matched) setMemberKategori(matched.type);
+                    }}
+                    placeholder="Pilih atau taip nama unit..."
+                    required
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  />
+                  <datalist id="att-member-units">
+                    {units
+                      .filter((u) => u.type === memberKategori)
+                      .map((u) => (
+                        <option key={u.name} value={u.name} />
+                      ))}
+                  </datalist>
                 </div>
               </div>
 

@@ -304,7 +304,11 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     | 'DELETE_STUDENT'
     | 'DELETE_MEMBER'
     | 'SAVE_ATTENDANCE'
-    | 'SAVE_SCHOOL_PROFILE',
+    | 'SAVE_SCHOOL_PROFILE'
+    | 'SAVE_UNIT'
+    | 'SAVE_UNITS'
+    | 'DELETE_UNIT'
+    | 'CLEAR_UNITS',
   data: unknown
 ): Promise<{ status: string; message?: string } & T> {
   const mode = getBackendMode();
@@ -346,6 +350,7 @@ export async function saveMembersBatch(
     name: string;
     tahun: string;
     kelas: string;
+    kategori?: string;
     unit: string;
     jawatan: string;
     skorJawatan: number;

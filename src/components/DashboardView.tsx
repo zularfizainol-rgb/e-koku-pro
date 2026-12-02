@@ -17,15 +17,23 @@ import {
   LaporanOPR,
   MINGGU_OPTIONS,
   resolveJantina,
-  UNIT_CATALOG,
 } from '../types/ekoku';
 import { DEFAULT_SCHOOL_PROFILE } from '../services/ekokuApi';
+import { deriveEffectiveUnitCatalog, findUnitKategori } from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 
 interface DashboardViewProps {
   data: EkokuDataset;
   onNavigate: (
-    tab: 'dashboard' | 'reports' | 'students' | 'attendance' | 'takwim' | 'silibus' | 'settings'
+    tab:
+      | 'dashboard'
+      | 'reports'
+      | 'students'
+      | 'attendance'
+      | 'parent-check'
+      | 'takwim'
+      | 'silibus'
+      | 'settings'
   ) => void;
   onSelectReport: (report: LaporanOPR) => void;
 }
@@ -104,14 +112,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return { pct, date: latestDate };
   }, [data.kehadiran]);
 
+  const effectiveUnits = useMemo(() => deriveEffectiveUnitCatalog(data), [data]);
+
   // Registration summary per Unit Besar
   const registrationSummary = useMemo(() => {
     return UNIT_BESAR_LIST.map((cat) => {
-      const unitNames = new Set(
-        UNIT_CATALOG.filter((u) => u.type === cat).map((u) => u.name)
-      );
       const registeredIds = new Set(
-        data.ahli.filter((a) => unitNames.has(a.unit)).map((a) => a.studentId)
+        data.ahli
+          .filter((a) => findUnitKategori(a.unit, effectiveUnits, a.kategori) === cat)
+          .map((a) => a.studentId)
       );
       const count = registeredIds.size;
       const pct =
@@ -120,11 +129,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           : 0;
       return { cat, count, pct };
     });
-  }, [data.ahli, totalUniqueStudents]);
+  }, [data.ahli, effectiveUnits, totalUniqueStudents]);
 
   // 1. Analisis Agihan Murid Mengikut Unit (Aliran Tahun 4/5/6 & Jantina L/P)
   const distributionRows = useMemo(() => {
-    const units = UNIT_CATALOG.filter((u) => u.type === distUnitBesar);
+    const units = effectiveUnits.filter((u) => u.type === distUnitBesar);
     return units.map((u) => {
       const members = data.ahli.filter((a) => a.unit === u.name);
       const countStream = (stream: string, gender: 'L' | 'P') =>
@@ -152,11 +161,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         total,
       };
     });
-  }, [data.ahli, distUnitBesar]);
+  }, [data.ahli, effectiveUnits, distUnitBesar]);
 
   // 2. Analisis Kehadiran dalam Bentuk Jadual (Pilih Unit Besar, Aliran Tahun 4/5/6 & L/P)
   const attendanceTableRows = useMemo(() => {
-    const units = UNIT_CATALOG.filter((u) => u.type === attUnitBesar);
+    const units = effectiveUnits.filter((u) => u.type === attUnitBesar);
     return units.map((u) => {
       const members = data.ahli.filter((a) => a.unit === u.name);
       const unitLogs = data.kehadiran
@@ -211,14 +220,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         pct,
       };
     });
-  }, [data.ahli, data.kehadiran, attUnitBesar, attWeek]);
+  }, [data.ahli, data.kehadiran, effectiveUnits, attUnitBesar, attWeek]);
 
   // 3. Matriks Penghantaran OPR Mingguan (Minggu 1 hingga Minggu 12)
   const oprMatrixUnits = useMemo(() => {
     return oprUnitBesar === 'Semua'
-      ? UNIT_CATALOG
-      : UNIT_CATALOG.filter((u) => u.type === oprUnitBesar);
-  }, [oprUnitBesar]);
+      ? effectiveUnits
+      : effectiveUnits.filter((u) => u.type === oprUnitBesar);
+  }, [effectiveUnits, oprUnitBesar]);
 
   const oprMatrix = useMemo(() => {
     return oprMatrixUnits.map((u) => {
@@ -516,34 +525,58 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {distributionRows.map((row) => (
-                    <tr key={row.unit} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-5 font-semibold text-slate-900 border-r border-slate-100 whitespace-nowrap">
-                        {row.unit}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                        {row.t4L}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                        {row.t4P}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                        {row.t5L}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                        {row.t5P}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                        {row.t6L}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                        {row.t6P}
-                      </td>
-                      <td className="py-3.5 px-5 text-center font-mono-tabular font-bold text-slate-900">
-                        {row.total}
+                  {distributionRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-8 px-5 text-center text-xs text-slate-500">
+                        Tiada unit didaftarkan dalam kategori {distUnitBesar}. Tambah unit di{' '}
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('settings')}
+                          className="font-semibold text-[#0F3D5E] hover:underline cursor-pointer"
+                        >
+                          Tetapan &amp; GAS
+                        </button>{' '}
+                        atau muat naik Excel di{' '}
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('students')}
+                          className="font-semibold text-[#0F3D5E] hover:underline cursor-pointer"
+                        >
+                          Data Murid
+                        </button>
+                        .
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    distributionRows.map((row) => (
+                      <tr key={row.unit} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-5 font-semibold text-slate-900 border-r border-slate-100 whitespace-nowrap">
+                          {row.unit}
+                        </td>
+                        <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
+                          {row.t4L}
+                        </td>
+                        <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
+                          {row.t4P}
+                        </td>
+                        <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
+                          {row.t5L}
+                        </td>
+                        <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
+                          {row.t5P}
+                        </td>
+                        <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
+                          {row.t6L}
+                        </td>
+                        <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
+                          {row.t6P}
+                        </td>
+                        <td className="py-3.5 px-5 text-center font-mono-tabular font-bold text-slate-900">
+                          {row.total}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -677,48 +710,56 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {attendanceTableRows.map((row) => (
-                  <tr key={row.unit} className="hover:bg-slate-50/70">
-                    <td className="py-3.5 px-5 font-semibold text-slate-900 border-r border-slate-100 whitespace-nowrap">
-                      {row.unit}
-                    </td>
-                    <td className="py-3.5 px-4 text-xs text-slate-600 border-r border-slate-100 whitespace-nowrap font-mono-tabular">
-                      {row.hasLog ? (
-                        <>
-                          <span className="font-sans font-medium text-slate-800">
-                            {row.weekLabel}
-                          </span>
-                          <span className="text-slate-400"> · {row.dateLabel}</span>
-                        </>
-                      ) : (
-                        <span className="text-slate-400 font-sans">Belum direkod</span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                      {row.t4L !== null ? row.t4L : '—'}
-                    </td>
-                    <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                      {row.t4P !== null ? row.t4P : '—'}
-                    </td>
-                    <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                      {row.t5L !== null ? row.t5L : '—'}
-                    </td>
-                    <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                      {row.t5P !== null ? row.t5P : '—'}
-                    </td>
-                    <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                      {row.t6L !== null ? row.t6L : '—'}
-                    </td>
-                    <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                      {row.t6P !== null ? row.t6P : '—'}
-                    </td>
-                    <td className="py-3.5 px-5 text-center font-mono-tabular font-bold text-slate-900 whitespace-nowrap">
-                      {row.hasLog && row.totalHadir !== null
-                        ? `${row.totalHadir} / ${row.totalAhli} (${row.pct}%)`
-                        : '—'}
+                {attendanceTableRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-8 px-5 text-center text-xs text-slate-500">
+                      Tiada unit didaftarkan dalam kategori {attUnitBesar}.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  attendanceTableRows.map((row) => (
+                    <tr key={row.unit} className="hover:bg-slate-50/70">
+                      <td className="py-3.5 px-5 font-semibold text-slate-900 border-r border-slate-100 whitespace-nowrap">
+                        {row.unit}
+                      </td>
+                      <td className="py-3.5 px-4 text-xs text-slate-600 border-r border-slate-100 whitespace-nowrap font-mono-tabular">
+                        {row.hasLog ? (
+                          <>
+                            <span className="font-sans font-medium text-slate-800">
+                              {row.weekLabel}
+                            </span>
+                            <span className="text-slate-400"> · {row.dateLabel}</span>
+                          </>
+                        ) : (
+                          <span className="text-slate-400 font-sans">Belum direkod</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
+                        {row.t4L !== null ? row.t4L : '—'}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
+                        {row.t4P !== null ? row.t4P : '—'}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
+                        {row.t5L !== null ? row.t5L : '—'}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
+                        {row.t5P !== null ? row.t5P : '—'}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
+                        {row.t6L !== null ? row.t6L : '—'}
+                      </td>
+                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
+                        {row.t6P !== null ? row.t6P : '—'}
+                      </td>
+                      <td className="py-3.5 px-5 text-center font-mono-tabular font-bold text-slate-900 whitespace-nowrap">
+                        {row.hasLog && row.totalHadir !== null
+                          ? `${row.totalHadir} / ${row.totalAhli} (${row.pct}%)`
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -778,44 +819,63 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {oprMatrix.map((row) => (
-                <tr key={row.unit} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="py-3 px-5 whitespace-nowrap">
-                    <div className="font-semibold text-slate-900 text-sm">{row.unit}</div>
-                    <div className="text-[11px] text-slate-500">{row.type}</div>
-                  </td>
-
-                  {row.cells.map((cell) => (
-                    <td key={cell.week} className="py-3 px-2 text-center">
-                      {cell.report ? (
-                        <button
-                          type="button"
-                          onClick={() => onSelectReport(cell.report!)}
-                          title={`${row.unit} · ${cell.week} (${cell.report.status}) — Klik untuk buka OPR`}
-                          className={`inline-flex items-center justify-center w-7 h-7 rounded-md transition-colors cursor-pointer ${
-                            cell.report.status === 'Disahkan'
-                              ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
-                              : 'bg-sky-100 text-[#0F3D5E] hover:bg-sky-200'
-                          }`}
-                        >
-                          <Check className="w-4 h-4 stroke-[2.5]" />
-                        </button>
-                      ) : (
-                        <span
-                          title={`${row.unit} · ${cell.week} — Belum dihantar`}
-                          className="inline-flex items-center justify-center w-7 h-7 rounded-md text-rose-400 bg-rose-50/60"
-                        >
-                          <CrossIcon className="w-3.5 h-3.5 stroke-[2.25]" />
-                        </span>
-                      )}
-                    </td>
-                  ))}
-
-                  <td className="py-3 px-4 text-right font-mono-tabular font-bold text-slate-900 whitespace-nowrap">
-                    {row.submittedCount} / 12
+              {oprMatrix.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={MINGGU_OPTIONS.length + 2}
+                    className="py-8 px-5 text-center text-xs text-slate-500"
+                  >
+                    Belum ada unit sekolah didaftarkan. Masukkan unit di{' '}
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('settings')}
+                      className="font-semibold text-[#0F3D5E] hover:underline cursor-pointer"
+                    >
+                      Tetapan &amp; GAS
+                    </button>{' '}
+                    atau muat naik Excel murid.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                oprMatrix.map((row) => (
+                  <tr key={row.unit} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-3 px-5 whitespace-nowrap">
+                      <div className="font-semibold text-slate-900 text-sm">{row.unit}</div>
+                      <div className="text-[11px] text-slate-500">{row.type}</div>
+                    </td>
+
+                    {row.cells.map((cell) => (
+                      <td key={cell.week} className="py-3 px-2 text-center">
+                        {cell.report ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectReport(cell.report!)}
+                            title={`${row.unit} · ${cell.week} (${cell.report.status}) — Klik untuk buka OPR`}
+                            className={`inline-flex items-center justify-center w-7 h-7 rounded-md transition-colors cursor-pointer ${
+                              cell.report.status === 'Disahkan'
+                                ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                                : 'bg-sky-100 text-[#0F3D5E] hover:bg-sky-200'
+                            }`}
+                          >
+                            <Check className="w-4 h-4 stroke-[2.5]" />
+                          </button>
+                        ) : (
+                          <span
+                            title={`${row.unit} · ${cell.week} — Belum dihantar`}
+                            className="inline-flex items-center justify-center w-7 h-7 rounded-md text-rose-400 bg-rose-50/60"
+                          >
+                            <CrossIcon className="w-3.5 h-3.5 stroke-[2.25]" />
+                          </span>
+                        )}
+                      </td>
+                    ))}
+
+                    <td className="py-3 px-4 text-right font-mono-tabular font-bold text-slate-900 whitespace-nowrap">
+                      {row.submittedCount} / 12
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
