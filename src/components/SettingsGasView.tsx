@@ -12,6 +12,7 @@ import {
   Check,
   Users,
   Save,
+  FileCode2,
 } from 'lucide-react';
 import {
   BackendMode,
@@ -25,6 +26,7 @@ import {
 } from '../services/ekokuApi';
 import { SchoolProfile } from '../types/ekoku';
 import { compressImageToBase64 } from '../utils/imageCompress';
+import { GAS_SCRIPT_TEMPLATE } from '../utils/gasTemplate';
 
 interface SettingsGasViewProps {
   schoolProfile?: SchoolProfile;
@@ -35,13 +37,13 @@ const SHEET_SCHEMA = [
   {
     sheet: 'Laporan_OPR',
     columns:
-      'id, type, unit, week, date, attendance, pikebm, kbat, title, summary, impact, teacher, status, verifiedBy, verifiedDate, img1..img6',
+      'id, reportCategory, type, unit, week, date, attendance, participantCount, achievement, pikebm, kbat, title, summary, impact, teacher, status, verifiedBy, verifiedDate, img1..img6',
     desc: 'Rekod laporan OPR serta pautan 6 gambar di Google Drive.',
   },
   {
     sheet: 'Takwim_Koku',
     columns: 'id, date, title, cat, status, linkedId',
-    desc: 'Jadual aktiviti tahunan dan pautan silang laporan OPR.',
+    desc: 'Jadual aktiviti tahunan, perhimpunan bulanan dan pautan silang OPR.',
   },
   {
     sheet: 'Silibus_Unit',
@@ -55,13 +57,18 @@ const SHEET_SCHEMA = [
   },
   {
     sheet: 'Ahli_Jawatan',
-    columns: 'studentId, name, tahun, kelas, unit, jawatan, skorJawatan',
-    desc: 'Daftar ahli murid dan pemberatan markah jawatan PAJSK.',
+    columns: 'studentId, noIc, name, tahun, kelas, unit, jawatan, skorJawatan, jantina',
+    desc: 'Daftar ahli murid, No. IC (semakan ibu bapa) dan jawatan PAJSK.',
   },
   {
     sheet: 'Rekod_Kehadiran',
     columns: 'unit, week, date, totalAhli, totalHadir, absentIds, absentNames',
     desc: 'Kaedah Exception Logging (1 baris bagi setiap perjumpaan).',
+  },
+  {
+    sheet: 'Profil_Sekolah',
+    columns: 'schoolName, schoolCode, schoolLogo, ts25Logo',
+    desc: 'Identiti sekolah, kod sekolah, logo sekolah & logo TS25.',
   },
 ];
 
@@ -93,6 +100,8 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     text: string;
   } | null>(null);
   const [copiedLink, setCopiedLink] = useState<'app' | 'gas' | null>(null);
+  const [copiedGasCode, setCopiedGasCode] = useState(false);
+  const [showGasCode, setShowGasCode] = useState(false);
 
   const baseAppUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
@@ -617,6 +626,71 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Kod Lengkap Google Apps Script (Code.gs) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <FileCode2 className="w-5 h-5 text-[#0F3D5E] shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Kod Google Apps Script (`Code.gs`) Siap Guna
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Salin kod ini dan tampal ke dalam Google Sheets &rarr; <strong>Extensions &rarr; Apps Script</strong> untuk membina semua helaian secara automatik.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowGasCode((prev) => !prev)}
+              className="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+            >
+              {showGasCode ? 'Sembunyi Kod' : 'Lihat Kod'}
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(GAS_SCRIPT_TEMPLATE);
+                  setCopiedGasCode(true);
+                  setTimeout(() => setCopiedGasCode(false), 2500);
+                } catch {
+                  // Clipboard fallback ignored
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] whitespace-nowrap cursor-pointer"
+            >
+              {copiedGasCode ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Kod Disalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin Kod Apps Script</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1.5 bg-slate-50 border border-slate-200 rounded-lg p-4">
+          <li>Buka Google Sheets baharu, klik <strong>Extensions &rarr; Apps Script</strong>, padam kod sedia ada dan tampal kod ini.</li>
+          <li>Tekan ikon <strong>Save</strong>, kemudian pilih fungsi <code className="font-mono-tabular">setupDatabase</code> di bar atas dan tekan <strong>Run</strong> (benarkan kebenaran akses Google Sheets &amp; Drive).</li>
+          <li>Klik <strong>Deploy &rarr; New deployment &rarr; Web app</strong>. Pilih <em>Execute as: Me</em> dan <em>Who has access: Anyone</em>.</li>
+          <li>Salin URL Web App (<code className="font-mono-tabular">https://script.google.com/macros/s/.../exec</code>), tampal di ruangan URL GAS di atas dan klik <strong>Uji &amp; Aktifkan Sambungan GAS</strong>.</li>
+        </ol>
+
+        {showGasCode && (
+          <pre className="p-4 bg-slate-900 text-slate-100 rounded-lg text-[11px] font-mono-tabular overflow-x-auto max-h-96">
+            <code>{GAS_SCRIPT_TEMPLATE}</code>
+          </pre>
+        )}
       </div>
     </div>
   );

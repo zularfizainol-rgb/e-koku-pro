@@ -46,7 +46,102 @@ export function saveLocalSchoolProfile(profile: SchoolProfile): void {
   localStorage.setItem(STORAGE_SCHOOL_KEY, JSON.stringify(profile));
 }
 
+async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
+  // Try server proxy first (when Node server is running), then fall back to direct CORS fetch
+  try {
+    const proxyRes = await fetch(`/api/gas-proxy?url=${encodeURIComponent(gasUrl)}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (proxyRes.ok) {
+      const contentType = proxyRes.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await proxyRes.json();
+        if (json.status === 'error') {
+          throw new Error(json.message || 'Ralat daripada Google Apps Script');
+        }
+        return json as EkokuDataset;
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Ralat daripada Google Apps Script')) {
+      throw err;
+    }
+    // Proxy unavailable (e.g. static hosting) -> try direct fetch
+  }
+
+  const directRes = await fetch(gasUrl, {
+    method: 'GET',
+    redirect: 'follow',
+  });
+  if (!directRes.ok) {
+    throw new Error(`Ralat sambungan GAS (${directRes.status})`);
+  }
+  const directJson = await directRes.json();
+  if (directJson.status === 'error') {
+    throw new Error(directJson.message || 'Ralat daripada Google Apps Script');
+  }
+  return directJson as EkokuDataset;
+}
+
+async function fetchGasPost<T = Record<string, unknown>>(
+  gasUrl: string,
+  payload: unknown
+): Promise<{ status: string; message?: string } & T> {
+  try {
+    const proxyRes = await fetch('/api/gas-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: gasUrl, payload }),
+    });
+    if (proxyRes.ok) {
+      const contentType = proxyRes.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await proxyRes.json();
+        if (json.status === 'error') {
+          throw new Error(json.message || 'Tindakan GAS gagal');
+        }
+        return json;
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message !== 'Failed to fetch') {
+      // If proxy responded with an explicit GAS error, rethrow it
+      if (!err.message.includes('JSON')) throw err;
+    }
+  }
+
+  // Direct CORS POST to GAS (text/plain avoids preflight OPTIONS)
+  const directRes = await fetch(gasUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload),
+    redirect: 'follow',
+  });
+  if (!directRes.ok) {
+    throw new Error(`Ralat penghantaran GAS (${directRes.status})`);
+  }
+  const directJson = await directRes.json();
+  if (directJson.status === 'error') {
+    throw new Error(directJson.message || 'Tindakan GAS gagal');
+  }
+  return directJson;
+}
+
 export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolProfile> {
+  const mode = getBackendMode();
+  const gasUrl = getSavedGasUrl();
+
+  if (mode === 'gas' && gasUrl) {
+    const res = await fetchGasPost<{ schoolProfile?: SchoolProfile }>(gasUrl, {
+      action: 'SAVE_SCHOOL_PROFILE',
+      data: profile,
+    });
+    const saved: SchoolProfile = res.schoolProfile || profile;
+    saveLocalSchoolProfile(saved);
+    return saved;
+  }
+
   const res = await fetch('/api/ekoku', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -69,35 +164,26 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
   const gasUrl = getSavedGasUrl();
 
   if (mode === 'gas' && gasUrl) {
-    const [gasRes, localProfileRes] = await Promise.all([
-      fetch(`/api/gas-proxy?url=${encodeURIComponent(gasUrl)}`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-      }),
+    const [data, localProfileRes] = await Promise.all([
+      fetchGasGet(gasUrl),
       fetch('/api/ekoku', { method: 'GET', headers: { Accept: 'application/json' } }).catch(
         () => null
       ),
     ]);
-    if (!gasRes.ok) {
-      throw new Error(`Ralat sambungan GAS (${gasRes.status})`);
-    }
-    const data = await gasRes.json();
-    if (data.status === 'error') {
-      throw new Error(data.message || 'Ralat daripada Google Apps Script');
-    }
-    let schoolProfile = getLocalSchoolProfile();
-    if (localProfileRes && localProfileRes.ok) {
+
+    let schoolProfile = data.schoolProfile || getLocalSchoolProfile();
+    if (!data.schoolProfile && localProfileRes && localProfileRes.ok) {
       try {
         const localJson = await localProfileRes.json();
         if (localJson.schoolProfile) {
           schoolProfile = localJson.schoolProfile;
-          saveLocalSchoolProfile(schoolProfile);
         }
       } catch {
         // Fallback to localStorage
       }
     }
-    return { ...(data as EkokuDataset), schoolProfile };
+    saveLocalSchoolProfile(schoolProfile);
+    return { ...data, schoolProfile };
   }
 
   const res = await fetch('/api/ekoku', {
@@ -126,6 +212,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     | 'UPLOAD_CARTA'
     | 'SAVE_SILIBUS'
     | 'SAVE_MEMBER'
+    | 'SAVE_MEMBERS_BATCH'
     | 'DELETE_STUDENT'
     | 'DELETE_MEMBER'
     | 'SAVE_ATTENDANCE'
@@ -137,19 +224,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
   const payload = { action, data };
 
   if (mode === 'gas' && gasUrl) {
-    const res = await fetch('/api/gas-proxy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: gasUrl, payload }),
-    });
-    if (!res.ok) {
-      throw new Error(`Ralat penghantaran GAS (${res.status})`);
-    }
-    const json = await res.json();
-    if (json.status === 'error') {
-      throw new Error(json.message || 'Tindakan GAS gagal');
-    }
-    return json;
+    return fetchGasPost<T>(gasUrl, payload);
   }
 
   const res = await fetch('/api/ekoku', {
@@ -185,9 +260,11 @@ export async function saveMembersBatch(
   const gasUrl = getSavedGasUrl();
 
   if (mode === 'gas' && gasUrl) {
-    for (let i = 0; i < members.length; i++) {
-      await postEkokuAction('SAVE_MEMBER', members[i]);
-      onProgress?.(i + 1, members.length);
+    const chunkSize = 40;
+    for (let i = 0; i < members.length; i += chunkSize) {
+      const chunk = members.slice(i, i + chunkSize);
+      await fetchGasPost(gasUrl, { action: 'SAVE_MEMBERS_BATCH', data: chunk });
+      onProgress?.(Math.min(i + chunk.length, members.length), members.length);
     }
     return {
       status: 'success',
@@ -216,13 +293,5 @@ export async function testGasConnection(url: string): Promise<EkokuDataset> {
   if (!trimmed.startsWith('https://script.google.com/')) {
     throw new Error('URL mestilah bermula dengan https://script.google.com/');
   }
-  const res = await fetch(`/api/gas-proxy?url=${encodeURIComponent(trimmed)}`);
-  if (!res.ok) {
-    throw new Error(`Pelayan GAS membalas kod ${res.status}`);
-  }
-  const json = await res.json();
-  if (json.status === 'error') {
-    throw new Error(json.message || 'Ralat skrip GAS');
-  }
-  return json as EkokuDataset;
+  return fetchGasGet(trimmed);
 }

@@ -3,8 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 
-const PORT = 3000;
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const PORT = Number(process.env.PORT) || 3000;
+const BASE_DIR = import.meta.dirname || process.cwd();
+const DATA_DIR = path.resolve(BASE_DIR, '.data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const DB_FILE = path.join(DATA_DIR, 'ekoku-db.json');
 
@@ -783,8 +784,13 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV === 'production') {
-    const distPath = path.resolve(process.cwd(), 'dist');
+  const isProduction =
+    process.env.NODE_ENV === 'production' ||
+    process.env.npm_lifecycle_event === 'start' ||
+    Boolean(process.env.K_SERVICE);
+
+  if (isProduction) {
+    const distPath = path.resolve(BASE_DIR, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
