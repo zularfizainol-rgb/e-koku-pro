@@ -22,6 +22,7 @@ import { DEFAULT_SCHOOL_PROFILE } from '../services/ekokuApi';
 import {
   deriveEffectiveUnitCatalog,
   findUnitKategori,
+  isPendingUnit,
   normalizeTahunLabel,
   normalizeUnitKey,
 } from '../utils/unitCatalog';
@@ -123,12 +124,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const effectiveUnits = useMemo(() => deriveEffectiveUnitCatalog(data), [data]);
 
-  // Registration summary per Unit Besar
+  // Count students who are only marked 'Belum Didaftar' (no real unit assigned yet)
+  const pendingOnlyCount = useMemo(() => {
+    const hasRealUnit = new Set<string>();
+    const hasPending = new Set<string>();
+    for (const a of data.ahli) {
+      const sid = String(a.studentId || '').trim().toLowerCase();
+      if (!sid) continue;
+      if (!a.unit || !String(a.unit).trim() || isPendingUnit(a.unit)) {
+        hasPending.add(sid);
+      } else {
+        hasRealUnit.add(sid);
+      }
+    }
+    let count = 0;
+    hasPending.forEach((sid) => {
+      if (!hasRealUnit.has(sid)) count++;
+    });
+    return count;
+  }, [data.ahli]);
+
+  // Registration summary per Unit Besar (excluding 'Belum Didaftar' placeholders)
   const registrationSummary = useMemo(() => {
     return UNIT_BESAR_LIST.map((cat) => {
       const registeredIds = new Set(
         data.ahli
-          .filter((a) => findUnitKategori(a.unit, effectiveUnits, a.kategori) === cat)
+          .filter(
+            (a) =>
+              Boolean(String(a.unit || '').trim()) &&
+              !isPendingUnit(a.unit) &&
+              findUnitKategori(a.unit, effectiveUnits, a.kategori) === cat
+          )
           .map((a) => String(a.studentId || '').trim().toLowerCase())
           .filter(Boolean)
       );
@@ -455,11 +481,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           isPrintingAttendance ? 'no-print' : ''
         }`}
       >
-        <div className="flex items-center gap-2">
-          <Target className="w-5 h-5 text-[#0F3D5E]" />
-          <h2 className="text-base font-bold text-slate-900">
-            Analisis Agihan Murid Mengikut Unit Kokurikulum
-          </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Target className="w-5 h-5 text-[#0F3D5E]" />
+            <h2 className="text-base font-bold text-slate-900">
+              Analisis Agihan Murid Mengikut Unit Kokurikulum
+            </h2>
+          </div>
+          {pendingOnlyCount > 0 && (
+            <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5 font-mono-tabular">
+              {pendingOnlyCount} murid belum berdaftar unit (tidak termasuk dalam 4 kategori di bawah)
+            </p>
+          )}
         </div>
 
         {/* 4 Unit Besar Summary Cards */}
