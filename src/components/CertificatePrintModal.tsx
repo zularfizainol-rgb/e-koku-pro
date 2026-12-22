@@ -250,8 +250,24 @@ const CertificateSheet: React.FC<{
   sessionYear,
   displayDateUpper,
 }) => {
-  const isLongName = record.name.length > 32;
-  const isVeryLongName = record.name.length > 44;
+  const nameLen = record.name.trim().length;
+  const shouldWrapName = nameLen > 42;
+  const nameFontSize =
+    nameLen > 42
+      ? '2.25cqi'
+      : nameLen > 34
+        ? '2.28cqi'
+        : nameLen > 26
+          ? '2.65cqi'
+          : '3.05cqi';
+
+  const schoolLen = schoolName.trim().length;
+  const schoolHeaderFontSize =
+    schoolLen > 36 ? '2.05cqi' : schoolLen > 28 ? '2.35cqi' : '2.55cqi';
+  const schoolBodyFontSize =
+    schoolLen > 36 ? '2.05cqi' : schoolLen > 28 ? '2.35cqi' : '2.55cqi';
+  const schoolFooterFontSize =
+    schoolLen > 34 ? '1.58cqi' : schoolLen > 26 ? '1.74cqi' : '1.88cqi';
 
   const titleText =
     certType === 'pelantikan' ? 'Sijil Pelantikan' : 'Sijil Penghargaan';
@@ -262,8 +278,8 @@ const CertificateSheet: React.FC<{
   const closingLines =
     certType === 'pelantikan'
       ? [
-          'Semoga pelantikan ini menjadi inspirasi bagi membina jati diri',
-          'dan kepimpinan agar terus cemerlang pada masa hadapan.',
+          'Semoga pelantikan ini menjadi inspirasi bagi membina jati diri dan kepimpinan',
+          'agar terus cemerlang pada masa hadapan.',
         ]
       : [
           'Semoga penghargaan ini menjadi inspirasi bagi membina jati diri agar terus',
@@ -284,6 +300,11 @@ const CertificateSheet: React.FC<{
     .trim()
     .toUpperCase();
 
+  const icFormatted = formatIcDisplay(record.noIc);
+  const icAndClassLine = classOnly
+    ? `${icFormatted}   |   KELAS : ${classOnly}`
+    : icFormatted;
+
   return (
     <div
       className="cert-print-page relative bg-white text-black overflow-hidden select-text"
@@ -299,10 +320,10 @@ const CertificateSheet: React.FC<{
         style={{
           padding:
             logoMode === 'none'
-              ? '24cqi 8.5cqi 6.5cqi 8.5cqi'
+              ? '24cqi 6.5cqi 6.5cqi 6.5cqi'
               : logoMode === 'name-only'
-                ? '9cqi 8.5cqi 6.5cqi 8.5cqi'
-                : '5.5cqi 8.5cqi 6.5cqi 8.5cqi',
+                ? '9cqi 6.5cqi 6.5cqi 6.5cqi'
+                : '5.5cqi 6.5cqi 6.5cqi 6.5cqi',
         }}
       >
         {/* Top Block: Logos (optional), School Name (hidden when Kosong), Calligraphic Title, Lead-in */}
@@ -345,13 +366,14 @@ const CertificateSheet: React.FC<{
 
           {/* School name + optional city/location line (hidden when logoMode === 'none') */}
           {logoMode !== 'none' && (
-            <div className="text-center" style={{ marginBottom: '2.4cqi' }}>
+            <div className="text-center w-full" style={{ marginBottom: '2.4cqi' }}>
               <p
                 className="uppercase text-black font-semibold"
                 style={{
-                  fontSize: '2.75cqi',
+                  fontSize: schoolHeaderFontSize,
                   lineHeight: 1.32,
-                  letterSpacing: '0.03em',
+                  letterSpacing: '0.025em',
+                  whiteSpace: schoolLen > 44 ? 'normal' : 'nowrap',
                 }}
               >
                 {schoolName}
@@ -360,7 +382,7 @@ const CertificateSheet: React.FC<{
                 <p
                   className="uppercase text-black font-medium"
                   style={{
-                    fontSize: '2.5cqi',
+                    fontSize: '2.25cqi',
                     lineHeight: 1.32,
                     letterSpacing: '0.04em',
                     marginTop: '0.2cqi',
@@ -390,7 +412,7 @@ const CertificateSheet: React.FC<{
           <p
             className="text-black font-semibold italic"
             style={{
-              fontSize: '2.55cqi',
+              fontSize: '2.5cqi',
               letterSpacing: '0.015em',
             }}
           >
@@ -400,21 +422,22 @@ const CertificateSheet: React.FC<{
 
         {/* Center Recipient & Role Details */}
         <div
-          className="flex flex-col items-center justify-center flex-1"
+          className="flex flex-col items-center justify-center flex-1 w-full"
           style={{
             paddingTop: '2.2cqi',
             paddingBottom: '1.5cqi',
           }}
         >
-          {/* Student NAMA / IC / KELAS */}
-          <div className="flex flex-col items-center" style={{ marginBottom: '3.8cqi' }}>
+          {/* Student NAMA (1 line unless very long) + IC | KELAS (1 line) */}
+          <div className="flex flex-col items-center w-full" style={{ marginBottom: '4cqi' }}>
             <p
-              className="font-bold uppercase text-black text-balance"
+              className={`font-bold uppercase text-black ${shouldWrapName ? 'text-balance' : ''}`}
               style={{
-                fontSize: isVeryLongName ? '2.55cqi' : isLongName ? '2.9cqi' : '3.3cqi',
-                lineHeight: 1.28,
-                letterSpacing: '0.02em',
-                maxWidth: '96%',
+                fontSize: nameFontSize,
+                lineHeight: 1.3,
+                letterSpacing: '0.018em',
+                whiteSpace: shouldWrapName ? 'normal' : 'nowrap',
+                maxWidth: '100%',
               }}
             >
               {record.name}
@@ -422,83 +445,77 @@ const CertificateSheet: React.FC<{
             <p
               className="font-semibold uppercase text-black"
               style={{
-                fontSize: '2.85cqi',
-                lineHeight: 1.38,
-                letterSpacing: '0.03em',
+                fontSize: '2.25cqi',
+                lineHeight: 1.4,
+                letterSpacing: '0.025em',
                 fontVariantNumeric: 'tabular-nums',
-                marginTop: '0.4cqi',
+                marginTop: '0.55cqi',
+                whiteSpace: 'nowrap',
               }}
             >
-              {formatIcDisplay(record.noIc)}
+              {icAndClassLine}
             </p>
-            {classOnly && (
-              <p
-                className="font-semibold uppercase text-black"
-                style={{
-                  fontSize: '2.7cqi',
-                  lineHeight: 1.36,
-                  letterSpacing: '0.03em',
-                  marginTop: '0.25cqi',
-                }}
-              >
-                KELAS : {classOnly}
-              </p>
-            )}
           </div>
 
           {/* Service / appointment line */}
           <p
             className="text-black font-normal"
             style={{
-              fontSize: '2.2cqi',
+              fontSize: '2.15cqi',
               lineHeight: 1.4,
-              marginBottom: '3.4cqi',
+              marginBottom: '3.6cqi',
+              whiteSpace: 'nowrap',
             }}
           >
             {servicePhrase}
           </p>
 
-          {/* JAWATAN / NAMA UNIT / SEKOLAH / TAHUN */}
+          {/* JAWATAN / NAMA UNIT / SEKOLAH (1 line) / TAHUN */}
           <div
-            className="flex flex-col items-center font-bold uppercase text-black"
+            className="flex flex-col items-center font-bold uppercase text-black w-full"
             style={{
-              fontSize: '2.75cqi',
-              lineHeight: 1.42,
-              letterSpacing: '0.025em',
-              marginBottom: '3.8cqi',
+              fontSize: '2.6cqi',
+              lineHeight: 1.44,
+              letterSpacing: '0.02em',
+              marginBottom: '4.2cqi',
             }}
           >
             <p>{record.jawatan}</p>
             <p>{record.unit}</p>
-            <p className="text-balance" style={{ maxWidth: '94%' }}>
+            <p
+              style={{
+                fontSize: schoolBodyFontSize,
+                whiteSpace: schoolLen > 44 ? 'normal' : 'nowrap',
+                maxWidth: '100%',
+              }}
+            >
               {schoolName}
             </p>
             <p>TAHUN {sessionYear || '2026'}</p>
           </div>
 
-          {/* Closing inspirational message */}
+          {/* Closing inspirational message — exact 2-line centered layout */}
           <div
-            className="text-black font-normal"
+            className="text-black font-normal w-full"
             style={{
-              fontSize: '2.1cqi',
-              lineHeight: 1.5,
-              maxWidth: '90%',
+              fontSize: '1.88cqi',
+              lineHeight: 1.55,
             }}
           >
-            <p>{closingLines[0]}</p>
-            <p>{closingLines[1]}</p>
+            <p style={{ whiteSpace: 'nowrap' }}>{closingLines[0]}</p>
+            <p style={{ whiteSpace: 'nowrap' }}>{closingLines[1]}</p>
           </div>
         </div>
 
         {/* Bottom Right Signature Block (Guru Besar ONLY) + Date */}
         <div
           className="flex justify-end w-full"
-          style={{ paddingRight: '1.5cqi', paddingTop: '1.5cqi' }}
+          style={{ paddingRight: '1cqi', paddingTop: '1.5cqi' }}
         >
           <div
             className="text-center"
             style={{
-              width: '50%',
+              width: '54%',
             }}
           >
             {/* Wet signature blank space */}
@@ -508,7 +525,7 @@ const CertificateSheet: React.FC<{
             <div
               style={{
                 borderBottom: '2px dotted #000000',
-                width: '92%',
+                width: '90%',
                 margin: '0 auto 1.1cqi auto',
               }}
             />
@@ -518,7 +535,7 @@ const CertificateSheet: React.FC<{
                 displayHeadmaster ? 'text-black uppercase' : 'text-slate-400 italic'
               }`}
               style={{
-                fontSize: '2.05cqi',
+                fontSize: '1.98cqi',
                 lineHeight: 1.32,
                 letterSpacing: '0.015em',
               }}
@@ -528,7 +545,7 @@ const CertificateSheet: React.FC<{
             <p
               className="text-black font-medium"
               style={{
-                fontSize: '2cqi',
+                fontSize: '1.95cqi',
                 lineHeight: 1.34,
               }}
             >
@@ -537,8 +554,9 @@ const CertificateSheet: React.FC<{
             <p
               className="text-black font-normal"
               style={{
-                fontSize: '1.95cqi',
+                fontSize: schoolFooterFontSize,
                 lineHeight: 1.34,
+                whiteSpace: schoolLen > 42 ? 'normal' : 'nowrap',
               }}
             >
               {schoolName}
@@ -547,7 +565,7 @@ const CertificateSheet: React.FC<{
               <p
                 className="text-black font-normal"
                 style={{
-                  fontSize: '1.95cqi',
+                  fontSize: '1.85cqi',
                   lineHeight: 1.34,
                 }}
               >
@@ -558,7 +576,7 @@ const CertificateSheet: React.FC<{
             <p
               className="font-bold text-black"
               style={{
-                fontSize: '2.05cqi',
+                fontSize: '2cqi',
                 lineHeight: 1.32,
                 marginTop: '2.8cqi',
                 letterSpacing: '0.02em',
