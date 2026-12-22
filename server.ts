@@ -13,6 +13,7 @@ interface DatabaseState {
   schoolProfile?: {
     schoolName: string;
     schoolCode: string;
+    headmasterName?: string;
     schoolLogo: string;
     ts25Logo: string;
   };
@@ -285,6 +286,7 @@ function buildSeedDatabase(): DatabaseState {
     schoolProfile: {
       schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
       schoolCode: 'BBA8201',
+      headmasterName: '',
       schoolLogo: '',
       ts25Logo: '',
     },
@@ -432,6 +434,7 @@ async function startServer() {
         schoolProfile: db.schoolProfile || {
           schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
           schoolCode: 'BBA8201',
+          headmasterName: '',
           schoolLogo: '',
           ts25Logo: '',
         },
@@ -705,6 +708,7 @@ async function startServer() {
         db.schoolProfile = {
           schoolName: String(sp.schoolName || ''),
           schoolCode: String(sp.schoolCode || ''),
+          headmasterName: String(sp.headmasterName || '').trim(),
           schoolLogo,
           ts25Logo,
         };
@@ -1409,6 +1413,7 @@ async function startServer() {
           : {
               schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
               schoolCode: 'BBA8201',
+              headmasterName: '',
               schoolLogo: '',
               ts25Logo: '',
             };

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Award,
   CheckCircle2,
   ExternalLink,
   FileText,
@@ -26,6 +27,7 @@ import { compressImageToBase64, readFileAsBase64 } from '../utils/imageCompress'
 import { normalizeUnitKey } from '../utils/unitCatalog';
 import { ImageWithFallback } from './ImageWithFallback';
 import { UnitOrgChartModal } from './UnitOrgChartModal';
+import { CertificatePrintModal } from './CertificatePrintModal';
 
 interface SilibusCartaViewProps {
   silibus: SilibusRow[];
@@ -82,6 +84,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   const [confirmDelete, setConfirmDelete] = useState<ConfirmDeleteTarget>(null);
   const [deleting, setDeleting] = useState(false);
   const [showOrgChartModal, setShowOrgChartModal] = useState(false);
+  const [showCertModal, setShowCertModal] = useState(false);
 
   const filteredSubUnits = useMemo(() => {
     if (selectedMainUnit === 'Semua') return units;
@@ -424,6 +427,16 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
           >
             <Network className="w-3.5 h-3.5" />
             <span>Jana Carta Automatik</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowCertModal(true)}
+            disabled={ahli.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white hover:bg-slate-50 border border-[#0F3D5E]/30 rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+          >
+            <Award className="w-3.5 h-3.5" />
+            <span>Cetak Sijil Jawatan</span>
           </button>
         </div>
       </div>
@@ -893,6 +906,16 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
       <UnitOrgChartModal
         isOpen={showOrgChartModal}
         onClose={() => setShowOrgChartModal(false)}
+        ahli={ahli}
+        units={units}
+        schoolProfile={schoolProfile}
+        initialMainUnit={selectedMainUnit}
+        initialSubUnit={selectedUnit || 'Semua'}
+      />
+
+      <CertificatePrintModal
+        isOpen={showCertModal}
+        onClose={() => setShowCertModal(false)}
         ahli={ahli}
         units={units}
         schoolProfile={schoolProfile}

@@ -386,7 +386,7 @@ export default function App() {
       )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+      <div className="flex-1 lg:pl-64 print:pl-0 flex flex-col min-w-0">
         {/* Top Bar Contract: Breadcrumb on left, max 2 clean actions on right */}
         <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-3 min-w-0">
@@ -422,7 +422,7 @@ export default function App() {
         </header>
 
         {/* Viewport Container */}
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-8 print:p-0 print:max-w-none max-w-7xl w-full mx-auto">
           {error && (
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
               <p className="text-sm font-medium text-red-800">{error}</p>

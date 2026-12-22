@@ -96,6 +96,7 @@ export function getShareBaseUrl(): string {
 export const DEFAULT_SCHOOL_PROFILE: SchoolProfile = {
   schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
   schoolCode: 'BBA8201',
+  headmasterName: '',
   schoolLogo: '',
   ts25Logo: '',
 };
@@ -136,6 +137,7 @@ export function isCustomizedSchoolProfile(profile?: Partial<SchoolProfile> | nul
   return (
     !isDefaultSchoolName(profile.schoolName) ||
     !isDefaultSchoolCode(profile.schoolCode) ||
+    Boolean(String(profile.headmasterName || '').trim()) ||
     Boolean(String(profile.schoolLogo || '').trim()) ||
     Boolean(String(profile.ts25Logo || '').trim())
   );
@@ -169,12 +171,15 @@ export function mergeSchoolProfiles(
     .find((code) => code && !isDefaultSchoolCode(code));
   const anyCode = valid.map((c) => String(c.schoolCode || '').trim()).find(Boolean);
 
+  const headmasterName =
+    valid.map((c) => String(c.headmasterName || '').trim()).find(Boolean) || '';
   const schoolLogo = pickBestLogo(valid, 'schoolLogo');
   const ts25Logo = pickBestLogo(valid, 'ts25Logo');
 
   return {
     schoolName: customName || anyName || DEFAULT_SCHOOL_PROFILE.schoolName,
     schoolCode: customCode || anyCode || DEFAULT_SCHOOL_PROFILE.schoolCode,
+    headmasterName,
     schoolLogo,
     ts25Logo,
   };
@@ -401,6 +406,7 @@ export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolP
   const normalizedInput: SchoolProfile = {
     schoolName: String(profile.schoolName || '').trim(),
     schoolCode: String(profile.schoolCode || '').trim().toUpperCase(),
+    headmasterName: String(profile.headmasterName || '').trim(),
     schoolLogo: portableSchoolLogo,
     ts25Logo: portableTs25Logo,
   };
@@ -414,6 +420,8 @@ export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolP
       ? {
           schoolName: res.schoolProfile.schoolName || normalizedInput.schoolName,
           schoolCode: res.schoolProfile.schoolCode || normalizedInput.schoolCode,
+          headmasterName:
+            res.schoolProfile.headmasterName ?? normalizedInput.headmasterName,
           schoolLogo: res.schoolProfile.schoolLogo || normalizedInput.schoolLogo,
           ts25Logo: res.schoolProfile.ts25Logo || normalizedInput.ts25Logo,
         }

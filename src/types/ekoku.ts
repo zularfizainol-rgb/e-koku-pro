@@ -16,6 +16,7 @@ export type JenisLaporanOPR =
 export interface SchoolProfile {
   schoolName: string;
   schoolCode: string;
+  headmasterName?: string;
   schoolLogo: string;
   ts25Logo: string;
 }

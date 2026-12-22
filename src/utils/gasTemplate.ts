@@ -21,7 +21,7 @@ var DB_CONFIG = {
     Carta_Unit: ['unit', 'fileUrl', 'fileName', 'updatedAt'],
     Ahli_Jawatan: ['studentId', 'noIc', 'name', 'tahun', 'kelas', 'unit', 'jawatan', 'skorJawatan', 'jantina', 'kategori'],
     Rekod_Kehadiran: ['unit', 'week', 'date', 'totalAhli', 'totalHadir', 'absentIds', 'absentNames'],
-    Profil_Sekolah: ['schoolName', 'schoolCode', 'schoolLogo', 'ts25Logo']
+    Profil_Sekolah: ['schoolName', 'schoolCode', 'headmasterName', 'schoolLogo', 'ts25Logo']
   }
 };
 
@@ -723,11 +723,13 @@ function doGet() {
     var pRow0 = profilRows.length > 0 ? profilRows[profilRows.length - 1] : null;
     var pName = pRow0 ? pickField_(pRow0, ['schoolName', 'namaSekolah', 'sekolah']) : '';
     var pCode = pRow0 ? pickField_(pRow0, ['schoolCode', 'kodSekolah', 'kod']) : '';
+    var pHeadmaster = pRow0 ? pickField_(pRow0, ['headmasterName', 'namaGuruBesar', 'guruBesar', 'gbName']) : '';
     var pSLogo = pRow0 ? resolveDriveLogoToDataUrl_(pickField_(pRow0, ['schoolLogo', 'logoSekolah'])) : '';
     var pTLogo = pRow0 ? resolveDriveLogoToDataUrl_(pickField_(pRow0, ['ts25Logo', 'logoTs25'])) : '';
-    var schoolProfile = (pName || pCode || pSLogo || pTLogo) ? {
+    var schoolProfile = (pName || pCode || pHeadmaster || pSLogo || pTLogo) ? {
       schoolName: pName,
       schoolCode: pCode,
+      headmasterName: pHeadmaster,
       schoolLogo: pSLogo,
       ts25Logo: pTLogo
     } : undefined;
@@ -1623,6 +1625,10 @@ function doPost(e) {
     if (action === 'SAVE_SCHOOL_PROFILE') {
       var pSheet = getSheetOrCreate_(ss, 'Profil_Sekolah');
       var pHeaders = getSheetHeaders_(pSheet, DB_CONFIG.SHEETS.Profil_Sekolah);
+      if (pHeaders.indexOf('headmasterName') === -1 && pHeaders.indexOf('namaGuruBesar') === -1 && pHeaders.indexOf('guruBesar') === -1) {
+        pHeaders.push('headmasterName');
+        pSheet.getRange(1, pHeaders.length).setValue('headmasterName');
+      }
       var rawSLogo = String(data.schoolLogo || '').trim();
       var rawTLogo = String(data.ts25Logo || '').trim();
       var sLogo = preUploadedSLogo;
@@ -1640,6 +1646,7 @@ function doPost(e) {
       var pObj = {
         schoolName: String(data.schoolName || ''),
         schoolCode: String(data.schoolCode || ''),
+        headmasterName: String(data.headmasterName || '').trim(),
         schoolLogo: sLogo,
         ts25Logo: tLogo
       };

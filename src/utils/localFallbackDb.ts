@@ -62,6 +62,7 @@ function buildInitialStaticDb(): LocalDbState {
   let savedSchoolProfile: SchoolProfile = {
     schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
     schoolCode: 'BBA8201',
+    headmasterName: '',
     schoolLogo: '',
     ts25Logo: '',
   };
@@ -986,6 +987,7 @@ export function applyStaticAction<T = Record<string, unknown>>(
       db.schoolProfile = {
         schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
         schoolCode: 'BBA8201',
+        headmasterName: '',
         schoolLogo: '',
         ts25Logo: '',
       };
@@ -1008,6 +1010,7 @@ export function applyStaticAction<T = Record<string, unknown>>(
     db.schoolProfile = {
       schoolName: String(data?.schoolName || ''),
       schoolCode: String(data?.schoolCode || ''),
+      headmasterName: String(data?.headmasterName || '').trim(),
       schoolLogo: String(data?.schoolLogo || ''),
       ts25Logo: String(data?.ts25Logo || ''),
     };

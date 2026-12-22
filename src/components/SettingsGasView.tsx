@@ -91,8 +91,8 @@ const SHEET_SCHEMA = [
   },
   {
     sheet: 'Profil_Sekolah',
-    columns: 'schoolName, schoolCode, schoolLogo, ts25Logo',
-    desc: 'Identiti sekolah, kod sekolah, logo sekolah & logo TS25.',
+    columns: 'schoolName, schoolCode, headmasterName, schoolLogo, ts25Logo',
+    desc: 'Identiti sekolah, kod sekolah, nama Guru Besar, logo sekolah & logo TS25.',
   },
 ];
 
@@ -108,6 +108,9 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
   const [schoolCode, setSchoolCode] = useState(
     schoolProfile?.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode
   );
+  const [headmasterName, setHeadmasterName] = useState(
+    schoolProfile?.headmasterName || ''
+  );
   const [schoolLogo, setSchoolLogo] = useState(schoolProfile?.schoolLogo || '');
   const [ts25Logo, setTs25Logo] = useState(schoolProfile?.ts25Logo || '');
   const [savingSchool, setSavingSchool] = useState(false);
@@ -120,6 +123,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     if (!schoolProfile) return;
     setSchoolName(schoolProfile.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName);
     setSchoolCode(schoolProfile.schoolCode || DEFAULT_SCHOOL_PROFILE.schoolCode);
+    setHeadmasterName(schoolProfile.headmasterName || '');
     setSchoolLogo(schoolProfile.schoolLogo || '');
     setTs25Logo(schoolProfile.ts25Logo || '');
   }, [schoolProfile]);
@@ -197,6 +201,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
       await saveSchoolProfile({
         schoolName: schoolName.trim(),
         schoolCode: schoolCode.trim().toUpperCase(),
+        headmasterName: headmasterName.trim(),
         schoolLogo,
         ts25Logo,
       });
@@ -385,6 +390,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
         const localCandidate: Partial<SchoolProfile> = {
           schoolName: schoolName.trim(),
           schoolCode: schoolCode.trim().toUpperCase(),
+          headmasterName: headmasterName.trim(),
           schoolLogo,
           ts25Logo,
         };
@@ -399,6 +405,8 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
           (!res.schoolProfile ||
             res.schoolProfile.schoolName !== mergedProfile.schoolName ||
             res.schoolProfile.schoolCode !== mergedProfile.schoolCode ||
+            String(res.schoolProfile.headmasterName || '') !==
+              String(mergedProfile.headmasterName || '') ||
             (!res.schoolProfile.schoolLogo && Boolean(mergedProfile.schoolLogo)) ||
             (!res.schoolProfile.ts25Logo && Boolean(mergedProfile.ts25Logo)) ||
             String(res.schoolProfile.schoolLogo || '').startsWith('/uploads/') ||
@@ -469,6 +477,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
         {
           schoolName: schoolName.trim(),
           schoolCode: schoolCode.trim().toUpperCase(),
+          headmasterName: headmasterName.trim(),
           schoolLogo,
           ts25Logo,
         },
@@ -607,6 +616,22 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
               placeholder="cth: BBA8201"
               className="w-full px-3.5 py-2 text-sm font-mono-tabular uppercase border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
             />
+          </div>
+
+          <div className="sm:col-span-3">
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Nama Guru Besar (Untuk Tandatangan Sijil Jawatan)
+            </label>
+            <input
+              type="text"
+              value={headmasterName}
+              onChange={(e) => setHeadmasterName(e.target.value)}
+              placeholder="cth: EN. AHMAD BIN ALI / PN. SITI BINTI RAHMAN"
+              className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+            />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Digunakan secara automatik pada ruangan tandatangan Guru Besar semasa mencetak sijil pelantikan atau penghargaan murid berjawatan.
+            </p>
           </div>
         </div>
 

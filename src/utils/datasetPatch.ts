@@ -18,6 +18,7 @@ import {
 const DEFAULT_PROFILE_SNAPSHOT: SchoolProfile = {
   schoolName: 'Sekolah Kebangsaan Taman Seri Ilmu (TS25)',
   schoolCode: 'BBA8201',
+  headmasterName: '',
   schoolLogo: '',
   ts25Logo: '',
 };
@@ -70,6 +71,7 @@ export function applyDatasetMutation(
       schoolProfile: {
         schoolName: saved.schoolName || prev.schoolProfile?.schoolName || DEFAULT_PROFILE_SNAPSHOT.schoolName,
         schoolCode: saved.schoolCode || prev.schoolProfile?.schoolCode || DEFAULT_PROFILE_SNAPSHOT.schoolCode,
+        headmasterName: saved.headmasterName ?? prev.schoolProfile?.headmasterName ?? '',
         schoolLogo: saved.schoolLogo ?? prev.schoolProfile?.schoolLogo ?? '',
         ts25Logo: saved.ts25Logo ?? prev.schoolProfile?.ts25Logo ?? '',
       },
