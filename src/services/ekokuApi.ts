@@ -623,6 +623,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     | 'SAVE_MEMBERS_BATCH'
     | 'DELETE_STUDENT'
     | 'DELETE_MEMBER'
+    | 'SET_DEFAULT_JAWATAN_AKTIF'
     | 'SAVE_ATTENDANCE'
     | 'RESET_ATTENDANCE'
     | 'SAVE_SCHOOL_PROFILE'
@@ -789,6 +790,83 @@ export async function saveMembersBatch(
   return json;
 }
 
+export async function setDefaultJawatanAktif(
+  currentAhli: Array<{
+    studentId: string;
+    noIc?: string;
+    name: string;
+    tahun: string;
+    kelas: string;
+    kategori?: string;
+    unit: string;
+    jawatan: string;
+    skorJawatan: number;
+    jantina?: string;
+  }>,
+  options: { mode: 'legacy' | 'all'; unit?: string },
+  onProgress?: (current: number, total: number) => void
+): Promise<{ status: string; updatedCount: number; message?: string }> {
+  const targetUnitKey =
+    options.unit && options.unit.trim() && options.unit.trim() !== 'Semua'
+      ? options.unit.trim().replace(/\s+/g, ' ').toLowerCase()
+      : '';
+
+  const rowsToUpdate = currentAhli
+    .filter((a) => {
+      const unitKey = String(a.unit || '').trim().replace(/\s+/g, ' ').toLowerCase();
+      if (targetUnitKey && unitKey !== targetUnitKey) return false;
+      const cleaned = String(a.jawatan || '').trim().toLowerCase();
+      const shouldUpdate =
+        options.mode === 'all' || !cleaned || cleaned === '-' || cleaned === 'ahli biasa';
+      if (!shouldUpdate) return false;
+      return !(a.jawatan === 'Ahli Aktif' && Number(a.skorJawatan) === 4);
+    })
+    .map((a) => ({
+      ...a,
+      jawatan: 'Ahli Aktif',
+      skorJawatan: 4,
+    }));
+
+  if (rowsToUpdate.length === 0) {
+    return {
+      status: 'success',
+      updatedCount: 0,
+      message: 'Semua rekod murid dalam skop dipilih sudah berjawatan Ahli Aktif (4 markah).',
+    };
+  }
+
+  try {
+    const res = await postEkokuAction<{ status: string; updatedCount?: number; message?: string }>(
+      'SET_DEFAULT_JAWATAN_AKTIF',
+      { mode: options.mode, unit: options.unit || 'Semua' }
+    );
+    const updatedCount =
+      typeof res.updatedCount === 'number' ? res.updatedCount : rowsToUpdate.length;
+    onProgress?.(updatedCount, updatedCount);
+    return {
+      status: 'success',
+      updatedCount,
+      message:
+        res.message ||
+        `${updatedCount} rekod jawatan murid telah dikemas kini kepada Ahli Aktif (4 markah).`,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    const isUnknownAction =
+      /tidak dikenali|unknown action|not supported/i.test(msg);
+    if (!isUnknownAction) {
+      throw err;
+    }
+    // Fallback for already-deployed GAS Web Apps without SET_DEFAULT_JAWATAN_AKTIF
+    await saveMembersBatch(rowsToUpdate, onProgress);
+    return {
+      status: 'success',
+      updatedCount: rowsToUpdate.length,
+      message: `${rowsToUpdate.length} rekod jawatan murid telah dikemas kini kepada Ahli Aktif (4 markah).`,
+    };
+  }
+}
+
 export async function testGasConnection(url: string): Promise<EkokuDataset> {
   const trimmed = url.trim();
   if (!trimmed.startsWith('https://script.google.com/')) {
@@ -796,3 +874,4 @@ export async function testGasConnection(url: string): Promise<EkokuDataset> {
   }
   return fetchGasGet(trimmed);
 }
+

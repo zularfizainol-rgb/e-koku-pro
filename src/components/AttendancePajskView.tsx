@@ -171,14 +171,15 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
       if (!sid || !unitClean) continue;
 
       const key = `${sid.toLowerCase()}||${normalizeUnitKey(unitClean)}`;
+      const rawJ = String(row.jawatan || '').trim();
       const normalizedRow: AhliJawatan = {
         ...row,
         studentId: sid,
         noIc: cleanNoIc || cleanSid ? sid : row.noIc,
         tahun: normTahun,
         unit: unitClean,
-        jawatan: row.jawatan || 'Ahli Aktif',
-        skorJawatan: Number(row.skorJawatan || 4),
+        jawatan: !rawJ || rawJ === '-' ? 'Ahli Aktif' : rawJ,
+        skorJawatan: !rawJ || rawJ === '-' ? 4 : Number(row.skorJawatan || 4),
       };
 
       const prev = map.get(key);

@@ -226,3 +226,9 @@ export function findUnitKategori(
   }
   return inferUnitKategori(unitName);
 }
+
+export function isLegacyDefaultJawatan(raw?: string | null): boolean {
+  const cleaned = String(raw ?? '').trim().toLowerCase();
+  return !cleaned || cleaned === '-' || cleaned === 'ahli biasa';
+}
+

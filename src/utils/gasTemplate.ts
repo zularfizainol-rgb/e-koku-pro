@@ -375,6 +375,9 @@ function dedupeAhliRows_(rawRows) {
     var singleUnit = pickField_(a, ['unit', 'unitKokurikulum', 'namaUnit', 'subunit']).replace(/\\s+/g, ' ');
     var rawSkor = Number(pickField_(a, ['skorJawatan', 'skor']) || a.skorJawatan || 4);
     if (singleUnit) {
+      var singleJawatan = pickField_(a, ['jawatan', 'jawatanUnit']).trim();
+      var cleanSingleJ = (!singleJawatan || singleJawatan === '-') ? 'Ahli Aktif' : singleJawatan;
+      var cleanSingleSkor = cleanSingleJ === 'Ahli Aktif' && (!pickField_(a, ['skorJawatan', 'skor']) || Number(rawSkor) === 2) ? 4 : (isFinite(rawSkor) && rawSkor > 0 ? rawSkor : 4);
       expanded.push({
         studentId: sId,
         noIc: resolvedIc,
@@ -383,8 +386,8 @@ function dedupeAhliRows_(rawRows) {
         kelas: sKelas,
         kategori: normalizeKategoriGas_(pickField_(a, ['kategori', 'kategoriUnit', 'unitUtama', 'jenis'])) || '',
         unit: singleUnit,
-        jawatan: pickField_(a, ['jawatan', 'jawatanUnit']) || 'Ahli Aktif',
-        skorJawatan: isFinite(rawSkor) ? rawSkor : 4,
+        jawatan: cleanSingleJ,
+        skorJawatan: cleanSingleSkor,
         jantina: sJantina || ''
       });
     } else {
@@ -397,6 +400,8 @@ function dedupeAhliRows_(rawRows) {
       for (var pi = 0; pi < pairs.length; pi++) {
         var uVal = pickField_(a, pairs[pi].uKeys).replace(/\\s+/g, ' ');
         if (uVal) {
+          var pairJ = pickField_(a, pairs[pi].jKeys).trim();
+          var cleanPairJ = (!pairJ || pairJ === '-') ? 'Ahli Aktif' : pairJ;
           expanded.push({
             studentId: sId,
             noIc: resolvedIc,
@@ -405,8 +410,8 @@ function dedupeAhliRows_(rawRows) {
             kelas: sKelas,
             kategori: pairs[pi].cat,
             unit: uVal,
-            jawatan: pickField_(a, pairs[pi].jKeys) || 'Ahli Aktif',
-            skorJawatan: isFinite(rawSkor) ? rawSkor : 4,
+            jawatan: cleanPairJ,
+            skorJawatan: cleanPairJ === 'Ahli Aktif' ? 4 : (isFinite(rawSkor) && rawSkor > 0 ? rawSkor : 4),
             jantina: sJantina || ''
           });
         }
@@ -1265,6 +1270,40 @@ function doPost(e) {
       });
       writeCleanAhliSheet_(ss, remaining);
       return jsonOut_({ status: 'success', message: 'Rekod berjaya dipadam.' });
+    }
+
+    if (action === 'SET_DEFAULT_JAWATAN_AKTIF') {
+      var jMode = data && data.mode === 'all' ? 'all' : 'legacy';
+      var jUnitRaw = data && data.unit ? String(data.unit).trim() : '';
+      var jTargetUnit = (jUnitRaw && jUnitRaw !== 'Semua') ? normalizeUnitKeyGas_(jUnitRaw) : '';
+      var allClean = dedupeAhliRows_(readSheetRows_(ss, 'Ahli_Jawatan')).rows;
+      var updatedCount = 0;
+      var updatedRows = allClean.map(function (a) {
+        if (jTargetUnit && normalizeUnitKeyGas_(a.unit) !== jTargetUnit) return a;
+        var curJ = String(a.jawatan || '').trim().toLowerCase();
+        var shouldUpd = jMode === 'all' || !curJ || curJ === '-' || curJ === 'ahli biasa';
+        if (!shouldUpd) return a;
+        if (a.jawatan === 'Ahli Aktif' && Number(a.skorJawatan) === 4) return a;
+        updatedCount++;
+        return {
+          studentId: a.studentId,
+          noIc: a.noIc,
+          name: a.name,
+          tahun: a.tahun,
+          kelas: a.kelas,
+          unit: a.unit,
+          jawatan: 'Ahli Aktif',
+          skorJawatan: 4,
+          jantina: a.jantina || '',
+          kategori: a.kategori || ''
+        };
+      });
+      writeCleanAhliSheet_(ss, updatedRows);
+      return jsonOut_({
+        status: 'success',
+        updatedCount: updatedCount,
+        message: updatedCount + ' rekod jawatan murid telah dikemas kini kepada Ahli Aktif (4 markah).'
+      });
     }
 
     if (action === 'SAVE_ATTENDANCE') {

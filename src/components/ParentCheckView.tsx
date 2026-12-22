@@ -157,11 +157,12 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
             })
         ).length;
 
+        const rawJ = String(row.jawatan || '').trim();
         existing.units[resolvedCat] = {
           kategori: resolvedCat,
           unit: row.unit,
-          jawatan: row.jawatan,
-          skor: row.skorJawatan,
+          jawatan: !rawJ || rawJ === '-' ? 'Ahli Aktif' : rawJ,
+          skor: !rawJ || rawJ === '-' ? 4 : Number(row.skorJawatan || 4),
           attended,
           totalSessions,
         };

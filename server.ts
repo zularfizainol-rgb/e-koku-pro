@@ -956,6 +956,32 @@ async function startServer() {
         return;
       }
 
+      if (action === 'SET_DEFAULT_JAWATAN_AKTIF') {
+        const mode = data?.mode === 'all' ? 'all' : 'legacy';
+        const targetUnit =
+          data?.unit && String(data.unit).trim() && String(data.unit).trim() !== 'Semua'
+            ? normalizeUnitKeyServer(String(data.unit))
+            : '';
+        let updatedCount = 0;
+        db.ahli = db.ahli.map((a) => {
+          if (targetUnit && normalizeUnitKeyServer(a.unit) !== targetUnit) return a;
+          const cleaned = String(a.jawatan || '').trim().toLowerCase();
+          const shouldUpdate =
+            mode === 'all' || !cleaned || cleaned === '-' || cleaned === 'ahli biasa';
+          if (!shouldUpdate) return a;
+          if (a.jawatan === 'Ahli Aktif' && Number(a.skorJawatan) === 4) return a;
+          updatedCount++;
+          return { ...a, jawatan: 'Ahli Aktif', skorJawatan: 4 };
+        });
+        writeDb(db);
+        res.json({
+          status: 'success',
+          updatedCount,
+          message: `${updatedCount} rekod jawatan murid telah dikemas kini kepada Ahli Aktif (4 markah).`,
+        });
+        return;
+      }
+
       if (action === 'SAVE_ATTENDANCE') {
         const att = data || {};
         const cleanUnit = String(att.unit || '').trim().replace(/\s+/g, ' ');

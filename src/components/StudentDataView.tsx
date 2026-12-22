@@ -10,6 +10,7 @@ import {
   Search,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
   AlertCircle,
   X,
@@ -25,9 +26,11 @@ import {
 import {
   postEkokuAction,
   saveMembersBatch,
+  setDefaultJawatanAktif,
 } from '../services/ekokuApi';
 import {
   findUnitKategori,
+  isLegacyDefaultJawatan,
   normalizeKategoriUnit,
   normalizeKelasDisplay,
   normalizeKelasKey,
@@ -348,7 +351,9 @@ function resolveUploadedUnitName(
 
 function matchJawatan(rawJawatan: string): { label: string; skor: number } {
   const cleaned = rawJawatan.trim().toLowerCase();
-  if (!cleaned) return { label: 'Ahli Aktif', skor: 4 };
+  if (!cleaned || cleaned === '-' || cleaned === 'ahli biasa') {
+    return { label: 'Ahli Aktif', skor: 4 };
+  }
   const exact = JAWATAN_PAJSK.find((j) => j.label.toLowerCase() === cleaned);
   if (exact) return exact;
   const partial = JAWATAN_PAJSK.find(
@@ -425,6 +430,77 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
   const [savingStudent, setSavingStudent] = useState(false);
 
+  // Bulk default jawatan update modal (Ahli Biasa / kosong -> Ahli Aktif)
+  const [showBulkJawatanModal, setShowBulkJawatanModal] = useState(false);
+  const [bulkJawatanMode, setBulkJawatanMode] = useState<'legacy' | 'all'>('legacy');
+  const [bulkJawatanScope, setBulkJawatanScope] = useState<'all_units' | 'filtered_unit'>('all_units');
+  const [bulkUpdatingJawatan, setBulkUpdatingJawatan] = useState(false);
+  const [bulkJawatanProgress, setBulkJawatanProgress] = useState('');
+
+  const jawatanBulkStats = useMemo(() => {
+    const filterKey = unitFilter !== 'Semua' ? normalizeUnitKey(unitFilter) : '';
+    let legacyAll = 0;
+    let legacyUnit = 0;
+    let nonAktifAll = 0;
+    let nonAktifUnit = 0;
+    for (const a of ahli) {
+      const inFilteredUnit = Boolean(filterKey) && normalizeUnitKey(a.unit) === filterKey;
+      const isLegacy = isLegacyDefaultJawatan(a.jawatan);
+      const isNotAktif = !(a.jawatan === 'Ahli Aktif' && Number(a.skorJawatan) === 4);
+      if (isLegacy) {
+        legacyAll++;
+        if (inFilteredUnit) legacyUnit++;
+      }
+      if (isNotAktif) {
+        nonAktifAll++;
+        if (inFilteredUnit) nonAktifUnit++;
+      }
+    }
+    return { legacyAll, legacyUnit, nonAktifAll, nonAktifUnit };
+  }, [ahli, unitFilter]);
+
+  const bulkTargetCount = useMemo(() => {
+    const useUnit = bulkJawatanScope === 'filtered_unit' && unitFilter !== 'Semua';
+    if (bulkJawatanMode === 'all') {
+      return useUnit ? jawatanBulkStats.nonAktifUnit : jawatanBulkStats.nonAktifAll;
+    }
+    return useUnit ? jawatanBulkStats.legacyUnit : jawatanBulkStats.legacyAll;
+  }, [bulkJawatanMode, bulkJawatanScope, jawatanBulkStats, unitFilter]);
+
+  async function handleConfirmBulkJawatan() {
+    setBulkUpdatingJawatan(true);
+    setBulkJawatanProgress('Mengemas kini...');
+    setFeedback(null);
+    try {
+      const targetUnit =
+        bulkJawatanScope === 'filtered_unit' && unitFilter !== 'Semua' ? unitFilter : 'Semua';
+      const res = await setDefaultJawatanAktif(
+        ahli,
+        { mode: bulkJawatanMode, unit: targetUnit },
+        (done, total) => setBulkJawatanProgress(`${done}/${total} rekod...`)
+      );
+      await onRefresh();
+      setShowBulkJawatanModal(false);
+      setFeedback({
+        type: 'success',
+        text:
+          res.message ||
+          `${res.updatedCount} rekod jawatan murid telah dikemas kini kepada Ahli Aktif (4 markah).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengemas kini jawatan murid kepada Ahli Aktif.',
+      });
+    } finally {
+      setBulkUpdatingJawatan(false);
+      setBulkJawatanProgress('');
+    }
+  }
+
   // Group Ahli_Jawatan rows by unified ID (No. IC) so each student displays all 4 units cleanly
   const studentProfiles = useMemo<StudentProfileRow[]>(() => {
     const zeroPrefixedTwelve = new Set<string>();
@@ -458,7 +534,12 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
         existing.noIc = sid;
       }
       const resolvedCat = findUnitKategori(row.unit, units, row.kategori);
-      const entry = { unit: row.unit, jawatan: row.jawatan, skor: row.skorJawatan };
+      const rawJ = String(row.jawatan || '').trim();
+      const entry = {
+        unit: row.unit,
+        jawatan: !rawJ || rawJ === '-' ? 'Ahli Aktif' : rawJ,
+        skor: !rawJ || rawJ === '-' ? 4 : Number(row.skorJawatan || 4),
+      };
 
       if (resolvedCat === 'Unit Beruniform') existing.beruniform = entry;
       else if (resolvedCat === 'Kelab & Persatuan') existing.kelab = entry;
@@ -1826,15 +1907,39 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
             </span>
           </div>
 
-          {hasActiveFilter && (
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="text-xs font-semibold text-[#0F3D5E] hover:underline whitespace-nowrap cursor-pointer"
-            >
-              Set Semula Tapisan
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {ahli.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkJawatanMode('legacy');
+                  setBulkJawatanScope(unitFilter !== 'Semua' ? 'filtered_unit' : 'all_units');
+                  setShowBulkJawatanModal(true);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap cursor-pointer transition-colors ${
+                  jawatanBulkStats.legacyAll > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>
+                  Tukar Lalai → Ahli Aktif
+                  {jawatanBulkStats.legacyAll > 0 ? ` (${jawatanBulkStats.legacyAll})` : ''}
+                </span>
+              </button>
+            )}
+
+            {hasActiveFilter && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="text-xs font-semibold text-[#0F3D5E] hover:underline whitespace-nowrap cursor-pointer"
+              >
+                Set Semula Tapisan
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="overflow-x-auto print:overflow-visible">
@@ -2305,6 +2410,128 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                 className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
               >
                 {deletingStudent ? 'Memadam...' : 'Padam'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Tukar Jawatan Lalai → Ahli Aktif */}
+      {showBulkJawatanModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-5 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Tukar Jawatan Lalai kepada Ahli Aktif
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  Kemas kini rekod jawatan murid secara pukal kepada <strong>Ahli Aktif (4 markah)</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !bulkUpdatingJawatan && setShowBulkJawatanModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="space-y-2">
+                <p className="font-semibold text-slate-700">Pilihan Rekod untuk Dikemas Kini:</p>
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="bulkJawatanMode"
+                    checked={bulkJawatanMode === 'legacy'}
+                    onChange={() => setBulkJawatanMode('legacy')}
+                    className="mt-0.5 accent-[#0F3D5E]"
+                  />
+                  <div>
+                    <span className="font-semibold text-slate-900 block">
+                      Jawatan lalai sahaja (Ahli Biasa / kosong) → Ahli Aktif
+                    </span>
+                    <span className="text-slate-500">
+                      Pengerusi, Naib Pengerusi, Setiausaha, Bendahari, dan AJK dikekalkan.
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="bulkJawatanMode"
+                    checked={bulkJawatanMode === 'all'}
+                    onChange={() => setBulkJawatanMode('all')}
+                    className="mt-0.5 accent-[#0F3D5E]"
+                  />
+                  <div>
+                    <span className="font-semibold text-slate-900 block">
+                      Semua murid dalam unit → Ahli Aktif (set semula penuh)
+                    </span>
+                    <span className="text-slate-500">
+                      Menukar semua jawatan termasuk AJK/Pengerusi kepada Ahli Aktif (4 markah).
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              {unitFilter !== 'Semua' && (
+                <div className="space-y-2 pt-1">
+                  <p className="font-semibold text-slate-700">Skop Unit:</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkJawatanScope('all_units')}
+                      className={`px-3 py-2 text-xs font-medium rounded-lg border text-left cursor-pointer ${
+                        bulkJawatanScope === 'all_units'
+                          ? 'bg-[#0F3D5E]/10 border-[#0F3D5E] text-[#0F3D5E] font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      Semua Unit ({bulkJawatanMode === 'all' ? jawatanBulkStats.nonAktifAll : jawatanBulkStats.legacyAll} rekod)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkJawatanScope('filtered_unit')}
+                      className={`px-3 py-2 text-xs font-medium rounded-lg border text-left cursor-pointer ${
+                        bulkJawatanScope === 'filtered_unit'
+                          ? 'bg-[#0F3D5E]/10 border-[#0F3D5E] text-[#0F3D5E] font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {unitFilter} sahaja ({bulkJawatanMode === 'all' ? jawatanBulkStats.nonAktifUnit : jawatanBulkStats.legacyUnit} rekod)
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 font-mono-tabular">
+                Jumlah rekod yang akan dikemas kini: <strong>{bulkTargetCount}</strong> rekod keahlian unit.
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowBulkJawatanModal(false)}
+                disabled={bulkUpdatingJawatan}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmBulkJawatan}
+                disabled={bulkUpdatingJawatan || bulkTargetCount === 0}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
+              >
+                {bulkUpdatingJawatan
+                  ? bulkJawatanProgress || 'Mengemas kini...'
+                  : `Sahkan & Tukar (${bulkTargetCount})`}
               </button>
             </div>
           </div>

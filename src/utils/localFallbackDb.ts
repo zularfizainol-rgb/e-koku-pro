@@ -622,6 +622,31 @@ export function applyStaticAction<T = Record<string, unknown>>(
     return { status: 'success', message: 'Rekod ahli dipadam.' } as { status: string; message?: string } & T;
   }
 
+  if (action === 'SET_DEFAULT_JAWATAN_AKTIF') {
+    const mode = data?.mode === 'all' ? 'all' : 'legacy';
+    const targetUnit =
+      data?.unit && String(data.unit).trim() && String(data.unit).trim() !== 'Semua'
+        ? normalizeUnitKey(String(data.unit))
+        : '';
+    let updatedCount = 0;
+    db.ahli = db.ahli.map((a) => {
+      if (targetUnit && normalizeUnitKey(a.unit) !== targetUnit) return a;
+      const cleaned = String(a.jawatan || '').trim().toLowerCase();
+      const shouldUpdate =
+        mode === 'all' || !cleaned || cleaned === '-' || cleaned === 'ahli biasa';
+      if (!shouldUpdate) return a;
+      if (a.jawatan === 'Ahli Aktif' && Number(a.skorJawatan) === 4) return a;
+      updatedCount++;
+      return { ...a, jawatan: 'Ahli Aktif', skorJawatan: 4 };
+    });
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      updatedCount,
+      message: `${updatedCount} rekod jawatan murid telah dikemas kini kepada Ahli Aktif (4 markah).`,
+    } as { status: string; message?: string; updatedCount?: number } & T;
+  }
+
   if (action === 'SAVE_ATTENDANCE') {
     const cleanUnit = String(data?.unit || '').trim().replace(/\s+/g, ' ');
     const cleanWeek = String(data?.week || '').trim();

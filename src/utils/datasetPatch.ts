@@ -355,6 +355,24 @@ export function applyDatasetMutation(
     return { ...prev, ahli: nextAhli };
   }
 
+  if (action === 'SET_DEFAULT_JAWATAN_AKTIF') {
+    const mode = data.mode === 'all' ? 'all' : 'legacy';
+    const targetUnit =
+      data.unit && String(data.unit).trim() && String(data.unit).trim() !== 'Semua'
+        ? normalizeUnitKey(String(data.unit))
+        : '';
+    const nextAhli = prev.ahli.map((a) => {
+      if (targetUnit && normalizeUnitKey(a.unit) !== targetUnit) return a;
+      const cleaned = String(a.jawatan || '').trim().toLowerCase();
+      const shouldUpdate =
+        mode === 'all' || !cleaned || cleaned === '-' || cleaned === 'ahli biasa';
+      if (!shouldUpdate) return a;
+      if (a.jawatan === 'Ahli Aktif' && Number(a.skorJawatan) === 4) return a;
+      return { ...a, jawatan: 'Ahli Aktif', skorJawatan: 4 };
+    });
+    return { ...prev, ahli: nextAhli };
+  }
+
   if (action === 'SAVE_ATTENDANCE') {
     const cleanUnit = String(data.unit || '').trim().replace(/\s+/g, ' ');
     const cleanWeek = String(data.week || '').trim();
