@@ -402,32 +402,33 @@ const CertificateSheet: React.FC<{
               fontSize: '10.8cqi',
               lineHeight: 1.12,
               marginTop: logoMode === 'none' ? '0.6cqi' : '0.3cqi',
-              marginBottom: '1.6cqi',
+              marginBottom: '2.8cqi',
             }}
           >
             {titleText}
           </h2>
-
-          {/* Italic bold lead-in */}
-          <p
-            className="text-black font-semibold italic"
-            style={{
-              fontSize: '2.5cqi',
-              letterSpacing: '0.015em',
-            }}
-          >
-            Dengan ini diperakui bahawa
-          </p>
         </div>
 
         {/* Center Recipient & Role Details */}
         <div
           className="flex flex-col items-center justify-center flex-1 w-full"
           style={{
-            paddingTop: '2.2cqi',
+            paddingTop: '1.8cqi',
             paddingBottom: '1.5cqi',
           }}
         >
+          {/* Italic bold lead-in kept snugly above student name */}
+          <p
+            className="text-black font-semibold italic"
+            style={{
+              fontSize: '2.45cqi',
+              letterSpacing: '0.015em',
+              marginBottom: '2.6cqi',
+            }}
+          >
+            Dengan ini diperakui bahawa
+          </p>
+
           {/* Student NAMA (1 line unless very long) + IC | KELAS (1 line) */}
           <div className="flex flex-col items-center w-full" style={{ marginBottom: '4cqi' }}>
             <p
