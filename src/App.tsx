@@ -163,51 +163,46 @@ export default function App() {
 
   if (isParentPortal) {
     return (
-      <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-        <header className="h-16 bg-white border-b border-slate-200 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
+      <div className="min-h-screen flex flex-col bg-gradient-to-b from-sky-50/80 via-slate-50 to-emerald-50/40 text-slate-900">
+        <header className="h-14 sm:h-16 bg-white/95 backdrop-blur-sm border-b border-sky-100 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex items-center gap-1.5 shrink-0">
               <SchoolCrestLogo
                 src={schoolProfile?.schoolLogo}
                 alt="Logo Sekolah"
-                className="w-8 h-8"
+                className="w-8 h-8 sm:w-9 sm:h-9"
               />
               <Ts25BadgeLogo
                 src={schoolProfile?.ts25Logo}
                 alt="Logo TS25"
-                className="w-8 h-8"
+                className="w-8 h-8 sm:w-9 sm:h-9"
               />
             </div>
-            <div className="min-w-0">
-              <span className="text-sm font-bold text-slate-900 truncate block">
-                {schoolProfile?.schoolName || 'Portal Semakan Kokurikulum'}
-              </span>
-              <span className="text-[11px] text-slate-500 block truncate font-mono-tabular">
-                {schoolProfile?.schoolCode ? `${schoolProfile.schoolCode} · ` : ''}
-                Portal Ibu Bapa &amp; Penjaga
-              </span>
-            </div>
+            <span className="text-sm sm:text-base font-bold text-[#0F3D5E] font-display truncate">
+              {schoolProfile?.schoolName || 'Portal Kokurikulum Sekolah'}
+            </span>
           </div>
 
           <button
             type="button"
             onClick={() => loadData(false)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-sky-50/80 border border-sky-200/80 rounded-xl hover:bg-sky-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>Segerak Data</span>
+            <span className="hidden sm:inline">Segerak Data</span>
+            <span className="sm:hidden">Segerak</span>
           </button>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-5xl w-full mx-auto">
+        <main className="flex-1 px-4 py-5 sm:px-8 sm:py-8 max-w-5xl w-full mx-auto">
           {error && (
-            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
               <p className="text-sm font-medium text-red-800">{error}</p>
               <button
                 type="button"
                 onClick={() => loadData(false)}
-                className="px-3.5 py-1.5 text-xs font-semibold text-red-800 bg-white border border-red-200 rounded-lg hover:bg-red-100/50 self-start sm:self-auto cursor-pointer"
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-red-800 bg-white border border-red-200 rounded-xl hover:bg-red-100/50 self-start sm:self-auto cursor-pointer whitespace-nowrap"
               >
                 Cuba Semula
               </button>
@@ -215,9 +210,10 @@ export default function App() {
           )}
 
           {loading ? (
-            <div className="space-y-6 animate-pulse max-w-4xl mx-auto">
-              <div className="h-24 bg-white border border-slate-200 rounded-xl" />
-              <div className="h-44 bg-white border border-slate-200 rounded-xl" />
+            <div className="space-y-5 animate-pulse max-w-5xl mx-auto">
+              <div className="h-44 bg-sky-100/70 rounded-2xl" />
+              <div className="h-14 bg-white rounded-2xl border border-slate-200" />
+              <div className="h-48 bg-white rounded-2xl border border-slate-200" />
             </div>
           ) : data ? (
             <ParentCheckView
