@@ -15,7 +15,7 @@ import {
 } from '../utils/unitCatalog';
 import { getImageCandidates } from '../utils/driveImageUrl';
 
-type LogoMode = 'both' | 'school' | 'none';
+type LogoMode = 'both' | 'school' | 'name-only' | 'none';
 type CertType = 'pelantikan' | 'penghargaan';
 
 interface CertificatePrintModalProps {
@@ -271,9 +271,15 @@ const CertificateSheet: React.FC<{
         ];
 
   const displayHeadmaster = headmasterName.trim().toUpperCase();
-  const classLine = [record.tahun, record.kelas]
-    .filter((v) => v && v !== '-')
-    .join(' ')
+  const rawKelas = String(record.kelas || '').trim();
+  const rawTahun = String(record.tahun || '').trim();
+  const classOnly = (
+    rawKelas && rawKelas !== '-'
+      ? rawKelas
+      : rawTahun && rawTahun !== '-'
+        ? rawTahun
+        : ''
+  )
     .replace(/\s+/g, ' ')
     .trim()
     .toUpperCase();
@@ -284,7 +290,7 @@ const CertificateSheet: React.FC<{
       style={{
         width: '100%',
         aspectRatio: '210 / 297',
-        fontFamily: "'Times New Roman', Times, Georgia, serif",
+        fontFamily: "'Montserrat', Arial, sans-serif",
         containerType: 'inline-size',
       }}
     >
@@ -293,26 +299,28 @@ const CertificateSheet: React.FC<{
         style={{
           padding:
             logoMode === 'none'
-              ? '8.5cqi 8cqi 7.5cqi 8cqi'
-              : '5.5cqi 8cqi 7cqi 8cqi',
+              ? '24cqi 8.5cqi 6.5cqi 8.5cqi'
+              : logoMode === 'name-only'
+                ? '9cqi 8.5cqi 6.5cqi 8.5cqi'
+                : '5.5cqi 8.5cqi 6.5cqi 8.5cqi',
         }}
       >
-        {/* Top Block: Logos (optional), School Name, Location, Calligraphic Title, Lead-in */}
+        {/* Top Block: Logos (optional), School Name (hidden when Kosong), Calligraphic Title, Lead-in */}
         <div className="flex flex-col items-center">
-          {/* Logo options: both / school / none */}
+          {/* Logo options: both / school / name-only / none */}
           {logoMode === 'both' && (
             <div
               className="w-full flex items-center justify-between"
               style={{ marginBottom: '1.6cqi' }}
             >
-              <div style={{ width: '11cqi', height: '11cqi' }} className="shrink-0">
+              <div style={{ width: '10.8cqi', height: '10.8cqi' }} className="shrink-0">
                 <BorderlessCertLogo
                   src={schoolLogo}
                   alt="Logo Sekolah"
                   variant="school"
                 />
               </div>
-              <div style={{ width: '11cqi', height: '11cqi' }} className="shrink-0">
+              <div style={{ width: '10.8cqi', height: '10.8cqi' }} className="shrink-0">
                 <BorderlessCertLogo
                   src={ts25Logo}
                   alt="Logo TS25"
@@ -324,7 +332,7 @@ const CertificateSheet: React.FC<{
 
           {logoMode === 'school' && (
             <div
-              style={{ width: '11cqi', height: '11cqi', marginBottom: '1.6cqi' }}
+              style={{ width: '10.8cqi', height: '10.8cqi', marginBottom: '1.6cqi' }}
               className="shrink-0"
             >
               <BorderlessCertLogo
@@ -335,31 +343,34 @@ const CertificateSheet: React.FC<{
             </div>
           )}
 
-          {/* School name + optional city/location line */}
-          <div className="text-center" style={{ marginBottom: '2.2cqi' }}>
-            <p
-              className="uppercase text-black font-normal"
-              style={{
-                fontSize: '3.1cqi',
-                lineHeight: 1.24,
-                letterSpacing: '0.02em',
-              }}
-            >
-              {schoolName}
-            </p>
-            {topLocation.trim() && (
+          {/* School name + optional city/location line (hidden when logoMode === 'none') */}
+          {logoMode !== 'none' && (
+            <div className="text-center" style={{ marginBottom: '2.4cqi' }}>
               <p
-                className="uppercase text-black font-normal"
+                className="uppercase text-black font-semibold"
                 style={{
-                  fontSize: '3.1cqi',
-                  lineHeight: 1.24,
-                  letterSpacing: '0.02em',
+                  fontSize: '2.75cqi',
+                  lineHeight: 1.32,
+                  letterSpacing: '0.03em',
                 }}
               >
-                {topLocation.trim()}
+                {schoolName}
               </p>
-            )}
-          </div>
+              {topLocation.trim() && (
+                <p
+                  className="uppercase text-black font-medium"
+                  style={{
+                    fontSize: '2.5cqi',
+                    lineHeight: 1.32,
+                    letterSpacing: '0.04em',
+                    marginTop: '0.2cqi',
+                  }}
+                >
+                  {topLocation.trim()}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Script Cursive Certificate Title */}
           <h2
@@ -368,8 +379,8 @@ const CertificateSheet: React.FC<{
               fontFamily: "'Great Vibes', 'Brush Script MT', 'Apple Chancery', Georgia, serif",
               fontSize: '10.8cqi',
               lineHeight: 1.12,
-              marginTop: '0.3cqi',
-              marginBottom: '1.8cqi',
+              marginTop: logoMode === 'none' ? '0.6cqi' : '0.3cqi',
+              marginBottom: '1.6cqi',
             }}
           >
             {titleText}
@@ -377,11 +388,10 @@ const CertificateSheet: React.FC<{
 
           {/* Italic bold lead-in */}
           <p
-            className="text-black font-bold italic"
+            className="text-black font-semibold italic"
             style={{
-              fontFamily: "'DM Sans', 'Trebuchet MS', Arial, sans-serif",
-              fontSize: '2.9cqi',
-              letterSpacing: '0.01em',
+              fontSize: '2.55cqi',
+              letterSpacing: '0.015em',
             }}
           >
             Dengan ini diperakui bahawa
@@ -392,57 +402,57 @@ const CertificateSheet: React.FC<{
         <div
           className="flex flex-col items-center justify-center flex-1"
           style={{
-            fontFamily: "'Plus Jakarta Sans', 'DM Sans', Arial, sans-serif",
-            paddingTop: '2.5cqi',
-            paddingBottom: '2cqi',
+            paddingTop: '2.2cqi',
+            paddingBottom: '1.5cqi',
           }}
         >
-          {/* Student NAMA / IC / (KELAS) */}
-          <div className="flex flex-col items-center" style={{ marginBottom: '4.2cqi' }}>
+          {/* Student NAMA / IC / KELAS */}
+          <div className="flex flex-col items-center" style={{ marginBottom: '3.8cqi' }}>
             <p
               className="font-bold uppercase text-black text-balance"
               style={{
-                fontSize: isVeryLongName ? '2.8cqi' : isLongName ? '3.2cqi' : '3.6cqi',
-                lineHeight: 1.24,
-                letterSpacing: '0.015em',
+                fontSize: isVeryLongName ? '2.55cqi' : isLongName ? '2.9cqi' : '3.3cqi',
+                lineHeight: 1.28,
+                letterSpacing: '0.02em',
                 maxWidth: '96%',
               }}
             >
               {record.name}
             </p>
             <p
-              className="font-bold uppercase text-black"
+              className="font-semibold uppercase text-black"
               style={{
-                fontSize: '3.4cqi',
-                lineHeight: 1.26,
-                letterSpacing: '0.02em',
+                fontSize: '2.85cqi',
+                lineHeight: 1.38,
+                letterSpacing: '0.03em',
                 fontVariantNumeric: 'tabular-nums',
+                marginTop: '0.4cqi',
               }}
             >
               {formatIcDisplay(record.noIc)}
             </p>
-            {classLine && (
+            {classOnly && (
               <p
-                className="font-bold uppercase text-black"
+                className="font-semibold uppercase text-black"
                 style={{
-                  fontSize: '3.4cqi',
-                  lineHeight: 1.26,
-                  letterSpacing: '0.015em',
+                  fontSize: '2.7cqi',
+                  lineHeight: 1.36,
+                  letterSpacing: '0.03em',
+                  marginTop: '0.25cqi',
                 }}
               >
-                ({classLine})
+                KELAS : {classOnly}
               </p>
             )}
           </div>
 
-          {/* Service / appointment line in classic serif */}
+          {/* Service / appointment line */}
           <p
             className="text-black font-normal"
             style={{
-              fontFamily: "'Times New Roman', Times, Georgia, serif",
-              fontSize: '2.35cqi',
-              lineHeight: 1.35,
-              marginBottom: '3.8cqi',
+              fontSize: '2.2cqi',
+              lineHeight: 1.4,
+              marginBottom: '3.4cqi',
             }}
           >
             {servicePhrase}
@@ -452,10 +462,10 @@ const CertificateSheet: React.FC<{
           <div
             className="flex flex-col items-center font-bold uppercase text-black"
             style={{
-              fontSize: '3.15cqi',
-              lineHeight: 1.32,
-              letterSpacing: '0.015em',
-              marginBottom: '4.2cqi',
+              fontSize: '2.75cqi',
+              lineHeight: 1.42,
+              letterSpacing: '0.025em',
+              marginBottom: '3.8cqi',
             }}
           >
             <p>{record.jawatan}</p>
@@ -470,10 +480,9 @@ const CertificateSheet: React.FC<{
           <div
             className="text-black font-normal"
             style={{
-              fontFamily: "'Times New Roman', Times, Georgia, serif",
-              fontSize: '2.35cqi',
-              lineHeight: 1.4,
-              maxWidth: '92%',
+              fontSize: '2.1cqi',
+              lineHeight: 1.5,
+              maxWidth: '90%',
             }}
           >
             <p>{closingLines[0]}</p>
@@ -484,17 +493,16 @@ const CertificateSheet: React.FC<{
         {/* Bottom Right Signature Block (Guru Besar ONLY) + Date */}
         <div
           className="flex justify-end w-full"
-          style={{ paddingRight: '1.5cqi', paddingTop: '2cqi' }}
+          style={{ paddingRight: '1.5cqi', paddingTop: '1.5cqi' }}
         >
           <div
             className="text-center"
             style={{
               width: '50%',
-              fontFamily: "'DM Sans', Arial, sans-serif",
             }}
           >
             {/* Wet signature blank space */}
-            <div style={{ height: '7.5cqi' }} />
+            <div style={{ height: '7cqi' }} />
 
             {/* Dotted line matching reference layout */}
             <div
@@ -510,17 +518,18 @@ const CertificateSheet: React.FC<{
                 displayHeadmaster ? 'text-black uppercase' : 'text-slate-400 italic'
               }`}
               style={{
-                fontSize: '2.2cqi',
-                lineHeight: 1.28,
+                fontSize: '2.05cqi',
+                lineHeight: 1.32,
+                letterSpacing: '0.015em',
               }}
             >
               {displayHeadmaster || '(Nama Guru Besar)'}
             </p>
             <p
-              className="text-black font-normal"
+              className="text-black font-medium"
               style={{
-                fontSize: '2.2cqi',
-                lineHeight: 1.28,
+                fontSize: '2cqi',
+                lineHeight: 1.34,
               }}
             >
               Guru Besar
@@ -528,8 +537,8 @@ const CertificateSheet: React.FC<{
             <p
               className="text-black font-normal"
               style={{
-                fontSize: '2.15cqi',
-                lineHeight: 1.28,
+                fontSize: '1.95cqi',
+                lineHeight: 1.34,
               }}
             >
               {schoolName}
@@ -538,8 +547,8 @@ const CertificateSheet: React.FC<{
               <p
                 className="text-black font-normal"
                 style={{
-                  fontSize: '2.15cqi',
-                  lineHeight: 1.28,
+                  fontSize: '1.95cqi',
+                  lineHeight: 1.34,
                 }}
               >
                 {footerAddress.trim()}
@@ -549,9 +558,10 @@ const CertificateSheet: React.FC<{
             <p
               className="font-bold text-black"
               style={{
-                fontSize: '2.25cqi',
-                lineHeight: 1.28,
-                marginTop: '3cqi',
+                fontSize: '2.05cqi',
+                lineHeight: 1.32,
+                marginTop: '2.8cqi',
+                letterSpacing: '0.02em',
               }}
             >
               Tarikh : {displayDateUpper || '-'}
@@ -913,17 +923,18 @@ export const CertificatePrintModal: React.FC<CertificatePrintModalProps> = ({
             </div>
           </div>
 
-          {/* Row 2: Logo Mode, Certificate Type, Date, Session */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-3 pt-1">
-            <div className="lg:col-span-5">
+          {/* Row 2: Header / Logo Mode (4 options) */}
+          <div className="space-y-3 pt-1">
+            <div>
               <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Paparan Logo Sijil
+                Paparan Kepala Sijil (Logo &amp; Nama Sekolah)
               </label>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
                 {(
                   [
                     { id: 'both', label: 'Sekolah & TS25' },
-                    { id: 'school', label: 'Sekolah Sahaja' },
+                    { id: 'school', label: 'Logo Sekolah' },
+                    { id: 'name-only', label: 'Nama Sekolah Sahaja' },
                     { id: 'none', label: 'Kosong' },
                   ] as const
                 ).map((opt) => (
@@ -941,58 +952,65 @@ export const CertificatePrintModal: React.FC<CertificatePrintModalProps> = ({
                   </button>
                 ))}
               </div>
+              {logoMode === 'none' && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Mod <strong>Kosong</strong> menyembunyikan logo dan nama sekolah di bahagian atas serta menganjak tajuk sijil ke bawah untuk kertas sijil sedia bercetak.
+                </p>
+              )}
             </div>
 
-            <div className="lg:col-span-3">
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Jenis Sijil
-              </label>
-              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                {(
-                  [
-                    { id: 'penghargaan', label: 'Penghargaan' },
-                    { id: 'pelantikan', label: 'Pelantikan' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setCertType(opt.id)}
-                    className={`px-2 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                      certType === opt.id
-                        ? 'bg-white text-[#0F3D5E] shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Jenis Sijil
+                </label>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                  {(
+                    [
+                      { id: 'penghargaan', label: 'Penghargaan' },
+                      { id: 'pelantikan', label: 'Pelantikan' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCertType(opt.id)}
+                      className={`px-2 py-1.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                        certType === opt.id
+                          ? 'bg-white text-[#0F3D5E] shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
 
-            <div className="lg:col-span-2">
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Tarikh Sijil
-              </label>
-              <input
-                type="date"
-                value={certDate}
-                onChange={(e) => setCertDate(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-              />
-            </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Tarikh Sijil
+                </label>
+                <input
+                  type="date"
+                  value={certDate}
+                  onChange={(e) => setCertDate(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
 
-            <div className="lg:col-span-2">
-              <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                Tahun Sijil
-              </label>
-              <input
-                type="text"
-                value={sessionYear}
-                onChange={(e) => setSessionYear(e.target.value)}
-                placeholder="2026"
-                className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-200 rounded-lg bg-white"
-              />
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Tahun Sijil
+                </label>
+                <input
+                  type="text"
+                  value={sessionYear}
+                  onChange={(e) => setSessionYear(e.target.value)}
+                  placeholder="2026"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono-tabular border border-slate-200 rounded-lg bg-white"
+                />
+              </div>
             </div>
           </div>
 
