@@ -15,6 +15,7 @@ import {
   KategoriUnit,
   KATEGORI_UNIT_LIST,
   RegistrationSettings,
+  resolveJantina,
   SchoolProfile,
   UnitCatalogItem,
   UnitRegistrationRule,
@@ -65,7 +66,9 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
   const [unitRules, setUnitRules] = useState<Record<string, UnitRegistrationRule>>(
     registrationSettings?.unitRules || {}
   );
-  const [bulkQuotaInput, setBulkQuotaInput] = useState('35');
+  const [bulkQuotaLInput, setBulkQuotaLInput] = useState('18');
+  const [bulkQuotaPInput, setBulkQuotaPInput] = useState('18');
+  const [bulkQuotaInput, setBulkQuotaInput] = useState('36');
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -86,24 +89,27 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
     setUnitRules(registrationSettings.unitRules || {});
   }, [registrationSettings]);
 
-  // Count unique enrolled students per unit (ignoring pending placeholders)
+  // Count unique enrolled students per unit (total, L, P), ignoring pending placeholders
   const enrolledCountByUnit = useMemo(() => {
-    const sets = new Map<string, Set<string>>();
+    const sets = new Map<string, { all: Set<string>; L: Set<string>; P: Set<string> }>();
     for (const a of ahli) {
       if (isPendingUnit(a.unit)) continue;
       const uKey = normalizeUnitKey(a.unit);
       if (!uKey) continue;
       const sid = (normalizeStudentIc(a.noIc) || normalizeStudentIc(a.studentId)).toLowerCase();
       if (!sid) continue;
-      let set = sets.get(uKey);
-      if (!set) {
-        set = new Set<string>();
-        sets.set(uKey, set);
+      let bucket = sets.get(uKey);
+      if (!bucket) {
+        bucket = { all: new Set<string>(), L: new Set<string>(), P: new Set<string>() };
+        sets.set(uKey, bucket);
       }
-      set.add(sid);
+      bucket.all.add(sid);
+      const g = resolveJantina(a.name, a.jantina);
+      if (g === 'P') bucket.P.add(sid);
+      else bucket.L.add(sid);
     }
-    const counts = new Map<string, number>();
-    sets.forEach((set, k) => counts.set(k, set.size));
+    const counts = new Map<string, { total: number; L: number; P: number }>();
+    sets.forEach((b, k) => counts.set(k, { total: b.all.size, L: b.L.size, P: b.P.size }));
     return counts;
   }, [ahli]);
 
@@ -133,13 +139,19 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
 
   function getRule(unitName: string): UnitRegistrationRule {
     const k = normalizeUnitKey(unitName);
-    return unitRules[k] || { enabled: false, quota: 0 };
+    const raw = unitRules[k];
+    return {
+      enabled: Boolean(raw?.enabled),
+      quota: Math.max(0, Math.floor(Number(raw?.quota) || 0)),
+      quotaL: Math.max(0, Math.floor(Number(raw?.quotaL) || 0)),
+      quotaP: Math.max(0, Math.floor(Number(raw?.quotaP) || 0)),
+    };
   }
 
   function updateRule(unitName: string, patch: Partial<UnitRegistrationRule>) {
     const k = normalizeUnitKey(unitName);
     setUnitRules((prev) => {
-      const cur = prev[k] || { enabled: false, quota: 0 };
+      const cur = prev[k] || { enabled: false, quota: 0, quotaL: 0, quotaP: 0 };
       return {
         ...prev,
         [k]: {
@@ -147,7 +159,15 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
           quota:
             patch.quota !== undefined
               ? Math.max(0, Math.floor(Number(patch.quota) || 0))
-              : cur.quota,
+              : Math.max(0, Math.floor(Number(cur.quota) || 0)),
+          quotaL:
+            patch.quotaL !== undefined
+              ? Math.max(0, Math.floor(Number(patch.quotaL) || 0))
+              : Math.max(0, Math.floor(Number(cur.quotaL) || 0)),
+          quotaP:
+            patch.quotaP !== undefined
+              ? Math.max(0, Math.floor(Number(patch.quotaP) || 0))
+              : Math.max(0, Math.floor(Number(cur.quotaP) || 0)),
         },
       };
     });
@@ -178,6 +198,8 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
   }
 
   function applyUniformQuota() {
+    const qL = Math.max(0, Math.floor(Number(bulkQuotaLInput) || 0));
+    const qP = Math.max(0, Math.floor(Number(bulkQuotaPInput) || 0));
     const q = Math.max(0, Math.floor(Number(bulkQuotaInput) || 0));
     setUnitRules((prev) => {
       const next = { ...prev };
@@ -185,8 +207,8 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
         if (isPendingUnit(u.name)) continue;
         if (!allowRumahSukanEdit && u.type === 'Rumah Sukan') continue;
         const k = normalizeUnitKey(u.name);
-        const cur = next[k] || { enabled: false, quota: 0 };
-        next[k] = { ...cur, quota: q };
+        const cur = next[k] || { enabled: false, quota: 0, quotaL: 0, quotaP: 0 };
+        next[k] = { ...cur, quota: q, quotaL: qL, quotaP: qP };
       }
       return next;
     });
@@ -472,7 +494,7 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
               Senarai Unit &amp; Had Kuota Pendaftaran
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tandakan unit yang <strong>boleh didaftarkan</strong> dan tetapkan kuota maksimum ahli (letak <strong>0</strong> jika tiada had kuota).
+              Tandakan unit yang <strong>boleh didaftarkan</strong> dan tetapkan kuota <strong>Lelaki (L)</strong>, <strong>Perempuan (P)</strong> serta <strong>Jumlah</strong> (letak <strong>0</strong> jika tiada had).
             </p>
           </div>
 
@@ -491,15 +513,41 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
             >
               Tutup Semua
             </button>
-            <div className="inline-flex items-center gap-1.5 pl-2 border-l border-slate-200">
-              <span className="text-xs text-slate-600 whitespace-nowrap">Kuota seragam:</span>
-              <input
-                type="number"
-                min={0}
-                value={bulkQuotaInput}
-                onChange={(e) => setBulkQuotaInput(e.target.value)}
-                className="w-16 px-2 py-1 text-xs font-mono-tabular border border-slate-200 rounded-md bg-white"
-              />
+            <div className="flex flex-wrap items-center gap-1.5 pl-2 border-l border-slate-200">
+              <span className="text-xs text-slate-600 whitespace-nowrap">Seragam:</span>
+              <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                <span>L</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={bulkQuotaLInput}
+                  onChange={(e) => setBulkQuotaLInput(e.target.value)}
+                  aria-label="Kuota seragam lelaki"
+                  className="w-14 px-1.5 py-1 text-xs font-mono-tabular border border-slate-200 rounded-md bg-white text-center"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                <span>P</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={bulkQuotaPInput}
+                  onChange={(e) => setBulkQuotaPInput(e.target.value)}
+                  aria-label="Kuota seragam perempuan"
+                  className="w-14 px-1.5 py-1 text-xs font-mono-tabular border border-slate-200 rounded-md bg-white text-center"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                <span>Jml</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={bulkQuotaInput}
+                  onChange={(e) => setBulkQuotaInput(e.target.value)}
+                  aria-label="Kuota seragam jumlah"
+                  className="w-14 px-1.5 py-1 text-xs font-mono-tabular border border-slate-200 rounded-md bg-white text-center"
+                />
+              </label>
               <button
                 type="button"
                 onClick={applyUniformQuota}
@@ -533,28 +581,45 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 bg-slate-50/40 text-slate-500 font-semibold">
-                          <th className="py-2.5 px-6 w-[38%]">Nama Unit</th>
-                          <th className="py-2.5 px-4 text-center w-[16%]">Boleh Didaftar?</th>
-                          <th className="py-2.5 px-4 text-center w-[14%]">Ahli Semasa</th>
-                          <th className="py-2.5 px-4 text-center w-[16%]">Kuota Maksimum</th>
-                          <th className="py-2.5 px-6 text-right w-[16%]">Status Baki</th>
+                          <th className="py-2.5 px-6 w-[25%]">Nama Unit</th>
+                          <th className="py-2.5 px-3 text-center w-[10%]">Buka?</th>
+                          <th className="py-2.5 px-3 text-center w-[13%]">Semasa (L / P)</th>
+                          <th className="py-2.5 px-2 text-center w-[10%]">Kuota L</th>
+                          <th className="py-2.5 px-2 text-center w-[10%]">Kuota P</th>
+                          <th className="py-2.5 px-2 text-center w-[10%]">Jumlah</th>
+                          <th className="py-2.5 px-6 text-right w-[22%]">Status Baki</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {catUnits.map((u) => {
                           const rule = getRule(u.name);
-                          const currentCount = enrolledCountByUnit.get(normalizeUnitKey(u.name)) || 0;
-                          const isFull = rule.quota > 0 && currentCount >= rule.quota;
-                          const remaining = rule.quota > 0 ? Math.max(0, rule.quota - currentCount) : null;
+                          const stats = enrolledCountByUnit.get(normalizeUnitKey(u.name)) || {
+                            total: 0,
+                            L: 0,
+                            P: 0,
+                          };
+                          const qL = Number(rule.quotaL || 0);
+                          const qP = Number(rule.quotaP || 0);
+                          const isFullTotal = rule.quota > 0 && stats.total >= rule.quota;
+                          const isFullL = qL > 0 && stats.L >= qL;
+                          const isFullP = qP > 0 && stats.P >= qP;
+                          const remTotal =
+                            rule.quota > 0 ? Math.max(0, rule.quota - stats.total) : null;
+                          const remL = qL > 0 ? Math.max(0, qL - stats.L) : null;
+                          const remP = qP > 0 ? Math.max(0, qP - stats.P) : null;
                           return (
                             <tr
                               key={u.name}
-                              className={rule.enabled ? 'hover:bg-slate-50/60' : 'bg-slate-50/40 text-slate-500'}
+                              className={
+                                rule.enabled
+                                  ? 'hover:bg-slate-50/60'
+                                  : 'bg-slate-50/40 text-slate-500'
+                              }
                             >
                               <td className="py-2.5 px-6 font-semibold text-slate-900">
                                 {u.name}
                               </td>
-                              <td className="py-2.5 px-4 text-center">
+                              <td className="py-2.5 px-3 text-center">
                                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                                   <input
                                     type="checkbox"
@@ -573,10 +638,39 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                   </span>
                                 </label>
                               </td>
-                              <td className="py-2.5 px-4 text-center font-mono-tabular font-semibold text-slate-800">
-                                {currentCount}
+                              <td className="py-2.5 px-3 text-center font-mono-tabular">
+                                <span className="font-semibold text-slate-800 block">
+                                  {stats.total}
+                                </span>
+                                <span className="text-[11px] text-slate-500">
+                                  L: {stats.L} · P: {stats.P}
+                                </span>
                               </td>
-                              <td className="py-2.5 px-4 text-center">
+                              <td className="py-2.5 px-2 text-center">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={qL}
+                                  onChange={(e) =>
+                                    updateRule(u.name, { quotaL: Number(e.target.value) })
+                                  }
+                                  aria-label={`Kuota lelaki ${u.name}`}
+                                  className="w-16 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
+                                />
+                              </td>
+                              <td className="py-2.5 px-2 text-center">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={qP}
+                                  onChange={(e) =>
+                                    updateRule(u.name, { quotaP: Number(e.target.value) })
+                                  }
+                                  aria-label={`Kuota perempuan ${u.name}`}
+                                  className="w-16 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
+                                />
+                              </td>
+                              <td className="py-2.5 px-2 text-center">
                                 <input
                                   type="number"
                                   min={0}
@@ -584,23 +678,55 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                   onChange={(e) =>
                                     updateRule(u.name, { quota: Number(e.target.value) })
                                   }
-                                  aria-label={`Kuota maksimum ${u.name}`}
-                                  className="w-20 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
+                                  aria-label={`Kuota jumlah ${u.name}`}
+                                  className="w-16 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
                                 />
                               </td>
-                              <td className="py-2.5 px-6 text-right font-mono-tabular font-semibold">
+                              <td className="py-2.5 px-6 text-right font-mono-tabular">
                                 {!rule.enabled ? (
-                                  <span className="text-slate-400">Tidak Dibuka</span>
-                                ) : rule.quota === 0 ? (
-                                  <span className="text-sky-700">Tanpa Had</span>
-                                ) : isFull ? (
-                                  <span className="text-rose-700">
-                                    Penuh ({currentCount}/{rule.quota})
+                                  <span className="font-semibold text-slate-400">
+                                    Tidak Dibuka
                                   </span>
                                 ) : (
-                                  <span className="text-emerald-700">
-                                    Baki {remaining} ({currentCount}/{rule.quota})
-                                  </span>
+                                  <div className="space-y-0.5">
+                                    <div className="font-semibold">
+                                      {rule.quota === 0 ? (
+                                        <span className="text-sky-700">
+                                          {qL > 0 || qP > 0 ? 'Had L/P Sahaja' : 'Tanpa Had'}
+                                        </span>
+                                      ) : isFullTotal ? (
+                                        <span className="text-rose-700">
+                                          Penuh ({stats.total}/{rule.quota})
+                                        </span>
+                                      ) : (
+                                        <span className="text-emerald-700">
+                                          Baki {remTotal} ({stats.total}/{rule.quota})
+                                        </span>
+                                      )}
+                                    </div>
+                                    {(qL > 0 || qP > 0) && (
+                                      <div className="text-[11px] flex items-center justify-end gap-2">
+                                        {qL > 0 && (
+                                          <span
+                                            className={
+                                              isFullL ? 'text-rose-600 font-semibold' : 'text-slate-600'
+                                            }
+                                          >
+                                            L: {isFullL ? `Penuh (${stats.L}/${qL})` : `Baki ${remL}`}
+                                          </span>
+                                        )}
+                                        {qP > 0 && (
+                                          <span
+                                            className={
+                                              isFullP ? 'text-rose-600 font-semibold' : 'text-slate-600'
+                                            }
+                                          >
+                                            P: {isFullP ? `Penuh (${stats.P}/${qP})` : `Baki ${remP}`}
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
                               </td>
                             </tr>

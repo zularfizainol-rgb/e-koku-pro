@@ -126,7 +126,9 @@ export const KATEGORI_UNIT_LIST: KategoriUnit[] = [
 
 export interface UnitRegistrationRule {
   enabled: boolean;
-  quota: number; // 0 = tiada had kuota
+  quota: number; // 0 = tiada had kuota keseluruhan
+  quotaL?: number; // 0 / undefined = tiada had kuota lelaki
+  quotaP?: number; // 0 / undefined = tiada had kuota perempuan
 }
 
 export interface RegistrationSettings {

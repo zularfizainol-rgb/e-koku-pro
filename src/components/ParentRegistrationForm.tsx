@@ -115,9 +115,9 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
     return Array.from(map.values());
   }, [ahli, units]);
 
-  // Live enrolled count per unit (excluding current matched student so their own unit isn't blocked)
+  // Live enrolled count per unit (total, L, P) excluding current matched student
   const enrolledCountByUnit = useMemo(() => {
-    const sets = new Map<string, Set<string>>();
+    const sets = new Map<string, { all: Set<string>; L: Set<string>; P: Set<string> }>();
     const currentKey = student ? normalizeIcCmp(student.noIc || student.studentId) : '';
     for (const a of ahli) {
       if (isPendingUnit(a.unit)) continue;
@@ -125,17 +125,22 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
       if (!uk) continue;
       const aid = normalizeIcCmp(a.noIc || a.studentId);
       if (!aid || (currentKey && aid === currentKey)) continue;
-      let set = sets.get(uk);
-      if (!set) {
-        set = new Set<string>();
-        sets.set(uk, set);
+      let bucket = sets.get(uk);
+      if (!bucket) {
+        bucket = { all: new Set<string>(), L: new Set<string>(), P: new Set<string>() };
+        sets.set(uk, bucket);
       }
-      set.add(aid);
+      bucket.all.add(aid);
+      const ag = resolveJantina(a.name, a.jantina);
+      if (ag === 'P') bucket.P.add(aid);
+      else bucket.L.add(aid);
     }
-    const counts = new Map<string, number>();
-    sets.forEach((set, k) => counts.set(k, set.size));
+    const counts = new Map<string, { total: number; L: number; P: number }>();
+    sets.forEach((b, k) => counts.set(k, { total: b.all.size, L: b.L.size, P: b.P.size }));
     return counts;
   }, [ahli, student]);
+
+  const studentGender: 'L' | 'P' = student?.jantina === 'P' ? 'P' : 'L';
 
   // Available enabled units per category
   const getCategoryOptions = (cat: KategoriUnit) => {
@@ -146,28 +151,44 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
         const rule = settings.unitRules?.[key];
         const enabled = Boolean(rule?.enabled);
         const quota = Number(rule?.quota || 0);
-        const current = enrolledCountByUnit.get(key) || 0;
-        const isFull = quota > 0 && current >= quota;
-        return { name: u.name, enabled, quota, current, isFull };
+        const quotaL = Number(rule?.quotaL || 0);
+        const quotaP = Number(rule?.quotaP || 0);
+        const stats = enrolledCountByUnit.get(key) || { total: 0, L: 0, P: 0 };
+        const genderQuota = studentGender === 'P' ? quotaP : quotaL;
+        const genderCurrent = studentGender === 'P' ? stats.P : stats.L;
+        const totalFull = quota > 0 && stats.total >= quota;
+        const genderFull = genderQuota > 0 && genderCurrent >= genderQuota;
+        const isFull = totalFull || genderFull;
+        return {
+          name: u.name,
+          enabled,
+          quota,
+          current: stats.total,
+          genderQuota,
+          genderCurrent,
+          genderFull,
+          totalFull,
+          isFull,
+        };
       })
       .filter((opt) => opt.enabled);
   };
 
   const beruniformOpts = useMemo(
     () => getCategoryOptions('Unit Beruniform'),
-    [units, settings.unitRules, enrolledCountByUnit]
+    [units, settings.unitRules, enrolledCountByUnit, studentGender]
   );
   const kelabOpts = useMemo(
     () => getCategoryOptions('Kelab & Persatuan'),
-    [units, settings.unitRules, enrolledCountByUnit]
+    [units, settings.unitRules, enrolledCountByUnit, studentGender]
   );
   const sukanOpts = useMemo(
     () => getCategoryOptions('Sukan & Permainan'),
-    [units, settings.unitRules, enrolledCountByUnit]
+    [units, settings.unitRules, enrolledCountByUnit, studentGender]
   );
   const rumahOpts = useMemo(
     () => getCategoryOptions('Rumah Sukan'),
-    [units, settings.unitRules, enrolledCountByUnit]
+    [units, settings.unitRules, enrolledCountByUnit, studentGender]
   );
 
   function handleLookup(e: React.FormEvent) {
@@ -397,46 +418,68 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
     Icon: React.ComponentType<{ className?: string }>,
     value: string,
     onChange: (val: string) => void,
-    options: Array<{ name: string; quota: number; current: number; isFull: boolean }>,
+    options: Array<{
+      name: string;
+      quota: number;
+      current: number;
+      genderQuota: number;
+      genderCurrent: number;
+      genderFull: boolean;
+      totalFull: boolean;
+      isFull: boolean;
+    }>,
     required: boolean
-  ) => (
-    <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
-      <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-        <Icon className="w-4 h-4 text-[#0F3D5E]" />
-        <span>{label}</span>
+  ) => {
+    const gLabel = studentGender === 'P' ? 'Perempuan' : 'Lelaki';
+    const gShort = studentGender === 'P' ? 'P' : 'L';
+    return (
+      <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-2">
+        <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+          <Icon className="w-4 h-4 text-[#0F3D5E]" />
+          <span>{label}</span>
+        </div>
+        {options.length === 0 ? (
+          <p className="text-xs text-slate-500 italic">
+            Tiada unit dibuka oleh SU Kokurikulum bagi kategori ini.
+          </p>
+        ) : (
+          <select
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            required={required}
+            className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0F3D5E]"
+          >
+            <option value="">-- Pilih {label} --</option>
+            {options.map((opt) => {
+              const isSelectedBySelf = opt.name === value;
+              const disabled = opt.isFull && !isSelectedBySelf;
+              let quotaLabel = '';
+              if (opt.genderFull) {
+                quotaLabel = ` (PENUH ${gLabel} ${opt.genderCurrent}/${opt.genderQuota})`;
+              } else if (opt.totalFull) {
+                quotaLabel = ` (PENUH ${opt.current}/${opt.quota})`;
+              } else if (opt.genderQuota > 0 && opt.quota > 0) {
+                const remG = Math.max(0, opt.genderQuota - opt.genderCurrent);
+                quotaLabel = ` (${opt.current}/${opt.quota} · Baki ${gShort}: ${remG})`;
+              } else if (opt.genderQuota > 0) {
+                const remG = Math.max(0, opt.genderQuota - opt.genderCurrent);
+                quotaLabel = ` (${gShort}: ${opt.genderCurrent}/${opt.genderQuota} · Baki ${remG})`;
+              } else if (opt.quota > 0) {
+                const remT = Math.max(0, opt.quota - opt.current);
+                quotaLabel = ` (${opt.current}/${opt.quota} · Baki ${remT})`;
+              }
+              return (
+                <option key={opt.name} value={opt.name} disabled={disabled}>
+                  {opt.name}
+                  {quotaLabel}
+                </option>
+              );
+            })}
+          </select>
+        )}
       </div>
-      {options.length === 0 ? (
-        <p className="text-xs text-slate-500 italic">
-          Tiada unit dibuka oleh SU Kokurikulum bagi kategori ini.
-        </p>
-      ) : (
-        <select
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          required={required}
-          className="w-full px-3 py-2.5 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0F3D5E]"
-        >
-          <option value="">-- Pilih {label} --</option>
-          {options.map((opt) => {
-            const isSelectedBySelf = opt.name === value;
-            const disabled = opt.isFull && !isSelectedBySelf;
-            const quotaLabel =
-              opt.quota > 0
-                ? opt.isFull
-                  ? ` (PENUH ${opt.current}/${opt.quota})`
-                  : ` (${opt.current}/${opt.quota} · Baki ${Math.max(0, opt.quota - opt.current)})`
-                : '';
-            return (
-              <option key={opt.name} value={opt.name} disabled={disabled}>
-                {opt.name}
-                {quotaLabel}
-              </option>
-            );
-          })}
-        </select>
-      )}
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="space-y-5 no-print">

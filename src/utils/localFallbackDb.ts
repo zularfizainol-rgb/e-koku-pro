@@ -6,6 +6,7 @@ import {
   KATEGORI_UNIT_LIST,
   LaporanOPR,
   RekodKehadiran,
+  resolveJantina,
   SchoolProfile,
   SilibusRow,
   TakwimItem,
@@ -30,7 +31,7 @@ interface LocalDbState {
     lockAfterSubmit: boolean;
     allowRumahSukanEdit: boolean;
     note?: string;
-    unitRules: Record<string, { enabled: boolean; quota: number }>;
+    unitRules: Record<string, { enabled: boolean; quota: number; quotaL?: number; quotaP?: number }>;
   };
 }
 
@@ -669,15 +670,19 @@ export function applyStaticAction<T = Record<string, unknown>>(
 
   if (action === 'SAVE_REGISTRATION_SETTINGS') {
     const rawRules = data?.unitRules && typeof data.unitRules === 'object' ? data.unitRules : {};
-    const cleanRules: Record<string, { enabled: boolean; quota: number }> = {};
+    const cleanRules: Record<string, { enabled: boolean; quota: number; quotaL: number; quotaP: number }> = {};
     for (const [k, v] of Object.entries(rawRules)) {
       const normKey = normalizeUnitKey(k);
       if (!normKey || !v || typeof v !== 'object') continue;
-      const ruleObj = v as { enabled?: unknown; quota?: unknown };
+      const ruleObj = v as { enabled?: unknown; quota?: unknown; quotaL?: unknown; quotaP?: unknown };
       const q = Number(ruleObj.quota || 0);
+      const qL = Number(ruleObj.quotaL || 0);
+      const qP = Number(ruleObj.quotaP || 0);
       cleanRules[normKey] = {
         enabled: Boolean(ruleObj.enabled),
         quota: Number.isFinite(q) && q > 0 ? Math.floor(q) : 0,
+        quotaL: Number.isFinite(qL) && qL > 0 ? Math.floor(qL) : 0,
+        quotaP: Number.isFinite(qP) && qP > 0 ? Math.floor(qP) : 0,
       };
     }
     const allowed = Array.isArray(data?.allowedStreams)
@@ -781,18 +786,38 @@ export function applyStaticAction<T = Record<string, unknown>>(
           message: `Unit "${unitName}" tidak dibuka untuk pendaftaran.`,
         } as { status: string; message?: string } & T;
       }
+      const studentGender = resolveJantina(baseStudent.name, baseStudent.jantina);
       const enrolledIds = new Set<string>();
+      const enrolledL = new Set<string>();
+      const enrolledP = new Set<string>();
       for (const a of db.ahli) {
         if (normalizeUnitKey(a.unit) !== unitKey) continue;
         const aid = (normalizeStudentIc(a.noIc) || normalizeStudentIc(a.studentId)).toLowerCase();
         if (!aid || aid === canonicalKey) continue;
         enrolledIds.add(aid);
+        const ag = resolveJantina(a.name, a.jantina);
+        if (ag === 'P') enrolledP.add(aid);
+        else enrolledL.add(aid);
       }
       if (rule.quota > 0 && enrolledIds.size >= rule.quota) {
         return {
           status: 'error',
           message: `Maaf, kuota unit "${unitName}" telah penuh (${enrolledIds.size}/${rule.quota}). Sila pilih unit lain.`,
-        } as { status: string; message?: string } & T;
+        } as unknown as { status: string; message?: string } & T;
+      }
+      const qL = Number(rule.quotaL || 0);
+      const qP = Number(rule.quotaP || 0);
+      if (studentGender === 'L' && qL > 0 && enrolledL.size >= qL) {
+        return {
+          status: 'error',
+          message: `Maaf, kuota Lelaki bagi unit "${unitName}" telah penuh (${enrolledL.size}/${qL}). Sila pilih unit lain.`,
+        } as unknown as { status: string; message?: string } & T;
+      }
+      if (studentGender === 'P' && qP > 0 && enrolledP.size >= qP) {
+        return {
+          status: 'error',
+          message: `Maaf, kuota Perempuan bagi unit "${unitName}" telah penuh (${enrolledP.size}/${qP}). Sila pilih unit lain.`,
+        } as unknown as { status: string; message?: string } & T;
       }
       desired.push({ kategori, unitName, unitKey });
     }

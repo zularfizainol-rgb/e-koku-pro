@@ -96,8 +96,28 @@ interface DatabaseState {
     lockAfterSubmit: boolean;
     allowRumahSukanEdit: boolean;
     note?: string;
-    unitRules: Record<string, { enabled: boolean; quota: number }>;
+    unitRules: Record<string, { enabled: boolean; quota: number; quotaL?: number; quotaP?: number }>;
   };
+}
+
+function resolveJantinaServer(name: string, explicit?: string): 'L' | 'P' {
+  const val = String(explicit || '').trim().toUpperCase();
+  if (val === 'L' || val === 'LELAKI' || val === 'M') return 'L';
+  if (val === 'P' || val === 'PEREMPUAN' || val === 'F') return 'P';
+  const lower = String(name || '').toLowerCase();
+  if (
+    lower.includes(' binti ') ||
+    lower.includes(' bt ') ||
+    lower.includes(' a/p ') ||
+    lower.startsWith('nur') ||
+    lower.startsWith('putri') ||
+    lower.startsWith('siti') ||
+    lower.startsWith('syafiqah') ||
+    lower.startsWith('kavitha')
+  ) {
+    return 'P';
+  }
+  return 'L';
 }
 
 const VALID_KATEGORI_SET = new Set([
@@ -1005,15 +1025,19 @@ async function startServer() {
       if (action === 'SAVE_REGISTRATION_SETTINGS') {
         const raw = data || {};
         const rawRules = raw.unitRules && typeof raw.unitRules === 'object' ? raw.unitRules : {};
-        const cleanRules: Record<string, { enabled: boolean; quota: number }> = {};
+        const cleanRules: Record<string, { enabled: boolean; quota: number; quotaL: number; quotaP: number }> = {};
         for (const [k, v] of Object.entries(rawRules)) {
           const normKey = normalizeUnitKeyServer(k);
           if (!normKey || !v || typeof v !== 'object') continue;
-          const ruleObj = v as { enabled?: unknown; quota?: unknown };
+          const ruleObj = v as { enabled?: unknown; quota?: unknown; quotaL?: unknown; quotaP?: unknown };
           const q = Number(ruleObj.quota || 0);
+          const qL = Number(ruleObj.quotaL || 0);
+          const qP = Number(ruleObj.quotaP || 0);
           cleanRules[normKey] = {
             enabled: Boolean(ruleObj.enabled),
             quota: Number.isFinite(q) && q > 0 ? Math.floor(q) : 0,
+            quotaL: Number.isFinite(qL) && qL > 0 ? Math.floor(qL) : 0,
+            quotaP: Number.isFinite(qP) && qP > 0 ? Math.floor(qP) : 0,
           };
         }
         const allowed = Array.isArray(raw.allowedStreams)
@@ -1132,18 +1156,40 @@ async function startServer() {
             });
             return;
           }
-          // Count current distinct students in unit excluding current student
+          // Count current distinct students in unit (total, L, P) excluding current student
+          const studentGender = resolveJantinaServer(baseStudent.name, baseStudent.jantina);
           const enrolledIds = new Set<string>();
+          const enrolledL = new Set<string>();
+          const enrolledP = new Set<string>();
           for (const a of db.ahli) {
             if (normalizeUnitKeyServer(a.unit) !== unitKey) continue;
             const aid = (normalizeIcServer(a.noIc) || normalizeIcServer(a.studentId)).toLowerCase();
             if (!aid || aid === canonicalKey) continue;
             enrolledIds.add(aid);
+            const ag = resolveJantinaServer(a.name, a.jantina);
+            if (ag === 'P') enrolledP.add(aid);
+            else enrolledL.add(aid);
           }
           if (rule.quota > 0 && enrolledIds.size >= rule.quota) {
             res.status(409).json({
               status: 'error',
               message: `Maaf, kuota unit "${unitName}" telah penuh (${enrolledIds.size}/${rule.quota}). Sila pilih unit lain.`,
+            });
+            return;
+          }
+          const qL = Number(rule.quotaL || 0);
+          const qP = Number(rule.quotaP || 0);
+          if (studentGender === 'L' && qL > 0 && enrolledL.size >= qL) {
+            res.status(409).json({
+              status: 'error',
+              message: `Maaf, kuota Lelaki bagi unit "${unitName}" telah penuh (${enrolledL.size}/${qL}). Sila pilih unit lain.`,
+            });
+            return;
+          }
+          if (studentGender === 'P' && qP > 0 && enrolledP.size >= qP) {
+            res.status(409).json({
+              status: 'error',
+              message: `Maaf, kuota Perempuan bagi unit "${unitName}" telah penuh (${enrolledP.size}/${qP}). Sila pilih unit lain.`,
             });
             return;
           }

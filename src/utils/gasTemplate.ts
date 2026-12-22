@@ -204,6 +204,26 @@ function normalizeUnitKeyGas_(raw) {
   return String(raw || '').trim().replace(/\\s+/g, ' ').toLowerCase();
 }
 
+function resolveJantinaGas_(name, explicit) {
+  var val = String(explicit || '').trim().toUpperCase();
+  if (val === 'L' || val === 'LELAKI' || val === 'M') return 'L';
+  if (val === 'P' || val === 'PEREMPUAN' || val === 'F') return 'P';
+  var lower = String(name || '').toLowerCase();
+  if (
+    lower.indexOf(' binti ') !== -1 ||
+    lower.indexOf(' bt ') !== -1 ||
+    lower.indexOf(' a/p ') !== -1 ||
+    lower.indexOf('nur') === 0 ||
+    lower.indexOf('putri') === 0 ||
+    lower.indexOf('siti') === 0 ||
+    lower.indexOf('syafiqah') === 0 ||
+    lower.indexOf('kavitha') === 0
+  ) {
+    return 'P';
+  }
+  return 'L';
+}
+
 function normalizeTahunGas_(raw, fallbackKelas) {
   var cleaned = String(raw || '').trim();
   if (cleaned) {
@@ -1598,9 +1618,13 @@ function doPost(e) {
         var rv = rawRules[rKeys[rk]];
         if (!normRk || !rv || typeof rv !== 'object') continue;
         var qNum = Number(rv.quota || 0);
+        var qLNum = Number(rv.quotaL || 0);
+        var qPNum = Number(rv.quotaP || 0);
         cleanRules[normRk] = {
           enabled: Boolean(rv.enabled),
-          quota: isFinite(qNum) && qNum > 0 ? Math.floor(qNum) : 0
+          quota: isFinite(qNum) && qNum > 0 ? Math.floor(qNum) : 0,
+          quotaL: isFinite(qLNum) && qLNum > 0 ? Math.floor(qLNum) : 0,
+          quotaP: isFinite(qPNum) && qPNum > 0 ? Math.floor(qPNum) : 0
         };
       }
       var allowedArr = Array.isArray(data && data.allowedStreams)
@@ -1711,18 +1735,39 @@ function doPost(e) {
         if (!rule || !rule.enabled) {
           return jsonOut_({ status: 'error', message: 'Unit "' + cUnit + '" tidak dibuka untuk pendaftaran.' });
         }
+        var sGender = resolveJantinaGas_(baseS.name, baseS.jantina);
         var enrolledSet = {};
+        var enrolledLSet = {};
+        var enrolledPSet = {};
         var enrolledCount = 0;
+        var enrolledLCount = 0;
+        var enrolledPCount = 0;
         for (var ai = 0; ai < currentAhli.length; ai++) {
           if (normalizeUnitKeyGas_(currentAhli[ai].unit) !== cUk) continue;
           var eId = (cleanIdOrIcGas_(currentAhli[ai].noIc) || cleanIdOrIcGas_(currentAhli[ai].studentId)).toLowerCase();
           if (!eId || eId === canonKey || enrolledSet[eId]) continue;
           enrolledSet[eId] = true;
           enrolledCount++;
+          var aGen = resolveJantinaGas_(currentAhli[ai].name, currentAhli[ai].jantina);
+          if (aGen === 'P') {
+            enrolledPSet[eId] = true;
+            enrolledPCount++;
+          } else {
+            enrolledLSet[eId] = true;
+            enrolledLCount++;
+          }
         }
         var qLim = Number(rule.quota || 0);
         if (qLim > 0 && enrolledCount >= qLim) {
           return jsonOut_({ status: 'error', message: 'Maaf, kuota unit "' + cUnit + '" telah penuh (' + enrolledCount + '/' + qLim + '). Sila pilih unit lain.' });
+        }
+        var qLLim = Number(rule.quotaL || 0);
+        var qPLim = Number(rule.quotaP || 0);
+        if (sGender === 'L' && qLLim > 0 && enrolledLCount >= qLLim) {
+          return jsonOut_({ status: 'error', message: 'Maaf, kuota Lelaki bagi unit "' + cUnit + '" telah penuh (' + enrolledLCount + '/' + qLLim + '). Sila pilih unit lain.' });
+        }
+        if (sGender === 'P' && qPLim > 0 && enrolledPCount >= qPLim) {
+          return jsonOut_({ status: 'error', message: 'Maaf, kuota Perempuan bagi unit "' + cUnit + '" telah penuh (' + enrolledPCount + '/' + qPLim + '). Sila pilih unit lain.' });
         }
         desired.push({ kategori: cKat, unitName: cUnit, unitKey: cUk });
       }

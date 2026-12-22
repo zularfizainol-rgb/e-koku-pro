@@ -376,15 +376,19 @@ export function applyDatasetMutation(
 
   if (action === 'SAVE_REGISTRATION_SETTINGS') {
     const rawRules = data?.unitRules && typeof data.unitRules === 'object' ? data.unitRules : {};
-    const cleanRules: Record<string, { enabled: boolean; quota: number }> = {};
+    const cleanRules: Record<string, { enabled: boolean; quota: number; quotaL: number; quotaP: number }> = {};
     for (const [k, v] of Object.entries(rawRules)) {
       const normKey = normalizeUnitKey(k);
       if (!normKey || !v || typeof v !== 'object') continue;
-      const ruleObj = v as { enabled?: unknown; quota?: unknown };
+      const ruleObj = v as { enabled?: unknown; quota?: unknown; quotaL?: unknown; quotaP?: unknown };
       const q = Number(ruleObj.quota || 0);
+      const qL = Number(ruleObj.quotaL || 0);
+      const qP = Number(ruleObj.quotaP || 0);
       cleanRules[normKey] = {
         enabled: Boolean(ruleObj.enabled),
         quota: Number.isFinite(q) && q > 0 ? Math.floor(q) : 0,
+        quotaL: Number.isFinite(qL) && qL > 0 ? Math.floor(qL) : 0,
+        quotaP: Number.isFinite(qP) && qP > 0 ? Math.floor(qP) : 0,
       };
     }
     const allowed = Array.isArray(data?.allowedStreams)
