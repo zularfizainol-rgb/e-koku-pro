@@ -210,21 +210,33 @@ export function applyDatasetMutation(
   }
 
   if (action === 'UPLOAD_CARTA') {
-    const fileUrl = String(response?.fileUrl || data.fileData || '');
-    const updatedAt = String(response?.updatedAt || new Date().toLocaleDateString('ms-MY'));
     const cleanUnit = String(data.unit || '');
+    const unitKey = normalizeUnitKey(cleanUnit);
+    const existingCarta = prev.carta.find((c) => normalizeUnitKey(c.unit) === unitKey);
+    const fileUrl = String(
+      response?.fileUrl || data.fileData || existingCarta?.fileUrl || ''
+    );
+    const updatedAt = String(
+      response?.updatedAt || new Date().toLocaleDateString('ms-MY')
+    );
     const nextRow = {
       unit: cleanUnit,
       fileUrl,
-      fileName: String(data.fileName || 'Carta'),
+      fileName: String(data.fileName || existingCarta?.fileName || 'Carta'),
       updatedAt,
     };
-    const unitKey = normalizeUnitKey(cleanUnit);
-    const exists = prev.carta.some((c) => normalizeUnitKey(c.unit) === unitKey);
-    const nextCarta = exists
+    const nextCarta = existingCarta
       ? prev.carta.map((c) => (normalizeUnitKey(c.unit) === unitKey ? nextRow : c))
       : [...prev.carta, nextRow];
     return { ...prev, carta: nextCarta };
+  }
+
+  if (action === 'DELETE_CARTA') {
+    const unitKey = normalizeUnitKey(String(data.unit || ''));
+    return {
+      ...prev,
+      carta: prev.carta.filter((c) => normalizeUnitKey(c.unit) !== unitKey),
+    };
   }
 
   if (action === 'SAVE_SILIBUS') {
@@ -232,7 +244,7 @@ export function applyDatasetMutation(
     const unitKey = normalizeUnitKey(cleanUnit);
     const existingPdf =
       prev.silibus.find((s) => normalizeUnitKey(s.unit) === unitKey && s.pdfUrl)?.pdfUrl || '';
-    const pdfUrl = String(response?.pdfUrl || existingPdf || '');
+    const pdfUrl = String(response?.pdfUrl ?? (data.removePdf ? '' : existingPdf));
     const kept = prev.silibus.filter((s) => normalizeUnitKey(s.unit) !== unitKey);
     const topics = Array.isArray(data.topics) ? data.topics : [];
     const added = topics.map((t: any) => ({
@@ -244,6 +256,23 @@ export function applyDatasetMutation(
       pdfUrl,
     }));
     return { ...prev, silibus: [...kept, ...added] };
+  }
+
+  if (action === 'DELETE_SILIBUS') {
+    const unitKey = normalizeUnitKey(String(data.unit || ''));
+    const mode = String(data.mode || 'all');
+    if (mode === 'pdf') {
+      return {
+        ...prev,
+        silibus: prev.silibus.map((s) =>
+          normalizeUnitKey(s.unit) === unitKey ? { ...s, pdfUrl: '' } : s
+        ),
+      };
+    }
+    return {
+      ...prev,
+      silibus: prev.silibus.filter((s) => normalizeUnitKey(s.unit) !== unitKey),
+    };
   }
 
   if (action === 'SAVE_MEMBER' || action === 'SAVE_MEMBERS_BATCH') {

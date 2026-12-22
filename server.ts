@@ -740,33 +740,62 @@ async function startServer() {
       }
 
       if (action === 'UPLOAD_CARTA') {
-        const { unit, fileData, fileName } = data;
-        const fileUrl = saveBase64Local(fileData, `Carta_${unit}_${fileName}`);
+        const cleanUnit = String(data?.unit || '').trim();
+        const unitKey = normalizeUnitKeyServer(cleanUnit);
+        const rawFileData = String(data?.fileData || '');
+        const idx = db.carta.findIndex((c) => normalizeUnitKeyServer(c.unit) === unitKey);
+        const existingUrl = idx !== -1 ? db.carta[idx].fileUrl : '';
+        const cleanFileName = String(
+          data?.fileName || (idx !== -1 ? db.carta[idx].fileName : 'Carta')
+        ).trim();
+        const fileUrl = rawFileData
+          ? saveBase64Local(rawFileData, `Carta_${cleanUnit}_${cleanFileName}`)
+          : existingUrl;
+        if (!cleanUnit || !fileUrl) {
+          res.status(400).json({ status: 'error', message: 'Unit dan fail carta organisasi diperlukan.' });
+          return;
+        }
         const updatedAt = new Date().toLocaleDateString('ms-MY');
-        const idx = db.carta.findIndex((c) => c.unit === unit);
         if (idx !== -1) {
-          db.carta[idx] = { unit, fileUrl, fileName, updatedAt };
+          db.carta[idx] = { unit: cleanUnit, fileUrl, fileName: cleanFileName, updatedAt };
         } else {
-          db.carta.push({ unit, fileUrl, fileName, updatedAt });
+          db.carta.push({ unit: cleanUnit, fileUrl, fileName: cleanFileName, updatedAt });
         }
         writeDb(db);
-        res.json({ status: 'success', fileUrl });
+        res.json({ status: 'success', fileUrl, updatedAt, message: 'Carta organisasi dikemas kini.' });
+        return;
+      }
+
+      if (action === 'DELETE_CARTA') {
+        const unitKey = normalizeUnitKeyServer(String(data?.unit || ''));
+        const beforeCount = db.carta.length;
+        db.carta = db.carta.filter((c) => normalizeUnitKeyServer(c.unit) !== unitKey);
+        if (db.carta.length === beforeCount) {
+          res.status(404).json({ status: 'error', message: 'Carta organisasi tidak ditemui.' });
+          return;
+        }
+        writeDb(db);
+        res.json({ status: 'success', message: 'Carta organisasi berjaya dipadam.' });
         return;
       }
 
       if (action === 'SAVE_SILIBUS') {
-        const { unit, topics, pdfData, pdfName } = data;
+        const cleanUnit = String(data?.unit || '').trim();
+        const unitKey = normalizeUnitKeyServer(cleanUnit);
+        const { topics, pdfData, pdfName, removePdf } = data || {};
         let pdfUrl = '';
         if (pdfData && String(pdfData).startsWith('data:')) {
-          pdfUrl = saveBase64Local(pdfData, `Silibus_${unit}_${pdfName || 'dokumen'}`);
-        } else {
-          const existingWithPdf = db.silibus.find((s) => s.unit === unit && s.pdfUrl);
+          pdfUrl = saveBase64Local(String(pdfData), `Silibus_${cleanUnit}_${pdfName || 'dokumen'}`);
+        } else if (!removePdf) {
+          const existingWithPdf = db.silibus.find(
+            (s) => normalizeUnitKeyServer(s.unit) === unitKey && s.pdfUrl
+          );
           if (existingWithPdf) pdfUrl = existingWithPdf.pdfUrl;
         }
-        db.silibus = db.silibus.filter((s) => s.unit !== unit);
+        db.silibus = db.silibus.filter((s) => normalizeUnitKeyServer(s.unit) !== unitKey);
         for (const t of topics || []) {
           db.silibus.push({
-            unit,
+            unit: cleanUnit,
             week: String(t.week),
             topic: String(t.topic || ''),
             skill: String(t.skill || ''),
@@ -775,7 +804,38 @@ async function startServer() {
           });
         }
         writeDb(db);
-        res.json({ status: 'success', pdfUrl });
+        res.json({ status: 'success', pdfUrl, message: 'Silibus berjaya disimpan.' });
+        return;
+      }
+
+      if (action === 'DELETE_SILIBUS') {
+        const unitKey = normalizeUnitKeyServer(String(data?.unit || ''));
+        const mode = String(data?.mode || 'all');
+        if (mode === 'pdf') {
+          let changed = false;
+          db.silibus = db.silibus.map((s) => {
+            if (normalizeUnitKeyServer(s.unit) === unitKey && s.pdfUrl) {
+              changed = true;
+              return { ...s, pdfUrl: '' };
+            }
+            return s;
+          });
+          if (!changed) {
+            res.status(404).json({ status: 'error', message: 'Dokumen PDF silibus tidak ditemui.' });
+            return;
+          }
+          writeDb(db);
+          res.json({ status: 'success', message: 'Dokumen PDF silibus berjaya dipadam.' });
+          return;
+        }
+        const beforeCount = db.silibus.length;
+        db.silibus = db.silibus.filter((s) => normalizeUnitKeyServer(s.unit) !== unitKey);
+        if (db.silibus.length === beforeCount) {
+          res.status(404).json({ status: 'error', message: 'Silibus unit tidak ditemui.' });
+          return;
+        }
+        writeDb(db);
+        res.json({ status: 'success', message: 'Silibus unit berjaya dipadam.' });
         return;
       }
 

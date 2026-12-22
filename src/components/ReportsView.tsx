@@ -171,11 +171,6 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const unitBeruniformUnits = useMemo(
-    () => units.filter((u) => u.type === 'Unit Beruniform'),
-    [units]
-  );
-
   const filteredSmallUnits = useMemo(
     () => units.filter((u) => u.type === unitBesar),
     [units, unitBesar]
@@ -271,11 +266,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setUnitBesar(inferredUnitBesar);
     setUnit(isRepComp ? '' : rep.unit || (isRepAssembly ? ASSEMBLY_ALL_OPTION : ''));
 
-    // Check if existing assembly unit matches dropdown list or requires manual input
+    // Check if existing unit belongs to the selected unit besar dropdown list
     if (isRepAssembly) {
       const inList =
         rep.unit === ASSEMBLY_ALL_OPTION ||
-        units.some((u) => normalizeUnitKey(u.name) === normalizeUnitKey(rep.unit));
+        units.some(
+          (u) =>
+            u.type === inferredUnitBesar &&
+            normalizeUnitKey(u.name) === normalizeUnitKey(rep.unit)
+        );
+      setManualUnitMode(!inList && Boolean(rep.unit));
+    } else if (!isRepComp) {
+      const inList = units.some(
+        (u) =>
+          u.type === inferredUnitBesar &&
+          normalizeUnitKey(u.name) === normalizeUnitKey(rep.unit)
+      );
       setManualUnitMode(!inList && Boolean(rep.unit));
     } else {
       setManualUnitMode(false);
@@ -334,7 +340,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       setWeek(PERINGKAT_PROGRAM_OPTIONS[0]);
     } else {
       setWeek('Minggu 1');
-      if (unit === ASSEMBLY_ALL_OPTION) {
+      const matchesCurrent = units.some(
+        (u) =>
+          u.type === unitBesar &&
+          normalizeUnitKey(u.name) === normalizeUnitKey(unit)
+      );
+      if (!matchesCurrent) {
         const firstUnit = units.find((u) => u.type === unitBesar);
         setUnit(firstUnit?.name || '');
       }
@@ -352,15 +363,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
   }
 
-  function handleAssemblyUnitSelect(value: string) {
+  function handleUnitSmallSelect(value: string) {
     if (value === MANUAL_UNIT_SENTINEL) {
       setManualUnitMode(true);
       setUnit('');
     } else {
       setManualUnitMode(false);
       setUnit(value);
-      const matched = units.find((u) => normalizeUnitKey(u.name) === normalizeUnitKey(value));
-      if (matched) setUnitBesar(matched.type);
     }
   }
 
@@ -619,21 +628,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     }
   }
 
-  // Compute dropdown value for Assembly reports
+  // Compute dropdown value strictly scoped to selected unitBesar
   const assemblySelectValue = useMemo(() => {
     if (manualUnitMode) return MANUAL_UNIT_SENTINEL;
     if (!unit) return ASSEMBLY_ALL_OPTION;
     if (unit === ASSEMBLY_ALL_OPTION) return ASSEMBLY_ALL_OPTION;
-    const matchInCatalog = units.find(
+    const matchInCategory = filteredSmallUnits.find(
       (u) => normalizeUnitKey(u.name) === normalizeUnitKey(unit)
     );
-    return matchInCatalog ? matchInCatalog.name : MANUAL_UNIT_SENTINEL;
-  }, [manualUnitMode, unit, units]);
+    return matchInCategory ? matchInCategory.name : MANUAL_UNIT_SENTINEL;
+  }, [manualUnitMode, unit, filteredSmallUnits]);
 
-  const otherUnitsForAssembly = useMemo(
-    () => units.filter((u) => u.type !== 'Unit Beruniform'),
-    [units]
-  );
+  const weeklySelectValue = useMemo(() => {
+    if (manualUnitMode) return MANUAL_UNIT_SENTINEL;
+    if (filteredSmallUnits.length === 0) return MANUAL_UNIT_SENTINEL;
+    const matchInCategory = filteredSmallUnits.find(
+      (u) => normalizeUnitKey(u.name) === normalizeUnitKey(unit)
+    );
+    return matchInCategory ? matchInCategory.name : MANUAL_UNIT_SENTINEL;
+  }, [manualUnitMode, unit, filteredSmallUnits]);
 
   const previewReport = isPreviewStep ? buildDraftReport() : null;
 
@@ -1015,7 +1028,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       ? 'Pilih Unit Besar & Unit Kecil, rekod kehadiran 3 aliran (Tahun 4/5/6), isi aktiviti serta sehingga 4 gambar evidens.'
                       : isCompetitionReport
                         ? 'Isi butiran pertandingan/program, peringkat, bilangan murid, pencapaian, laporan serta sehingga 4 gambar evidens.'
-                        : 'Pilih subunit Unit Beruniform (atau unit lain) yang bertugas, bulan perhimpunan, isi laporan serta sehingga 4 gambar evidens.'}
+                        : 'Pilih Unit Besar & unit kecil yang bertugas, bulan perhimpunan, isi laporan serta sehingga 4 gambar evidens.'}
                 </p>
               </div>
               <button
@@ -1192,12 +1205,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     </div>
                   </div>
                 ) : isAssemblyReport ? (
-                  /* Laporan Perhimpunan Bulanan: Semua Pilihan Subunit Unit Beruniform */
+                  /* Laporan Perhimpunan Bulanan: Unit Kecil ditapis ikut Unit Besar */
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
-                          1. Unit Besar
+                          1. Unit Besar Kokurikulum
                         </label>
                         <select
                           value={unitBesar}
@@ -1214,35 +1227,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
-                          2. Subunit Unit Beruniform / Bertugas
+                          2. Unit Kecil ({unitBesar})
                         </label>
                         <select
                           value={assemblySelectValue}
-                          onChange={(e) => handleAssemblyUnitSelect(e.target.value)}
+                          onChange={(e) => handleUnitSmallSelect(e.target.value)}
                           required
                           className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
                         >
                           <option value={ASSEMBLY_ALL_OPTION}>
                             {ASSEMBLY_ALL_OPTION}
                           </option>
-                          {unitBeruniformUnits.length > 0 && (
-                            <optgroup label="Semua Subunit Unit Beruniform">
-                              {unitBeruniformUnits.map((u) => (
-                                <option key={`ub-${u.name}`} value={u.name}>
-                                  {u.name}
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
-                          {otherUnitsForAssembly.length > 0 && (
-                            <optgroup label="Unit Kokurikulum Lain">
-                              {otherUnitsForAssembly.map((u) => (
-                                <option key={`oth-${u.name}`} value={u.name}>
-                                  {u.name} ({u.type})
-                                </option>
-                              ))}
-                            </optgroup>
-                          )}
+                          {filteredSmallUnits.map((u) => (
+                            <option key={`${unitBesar}-${u.name}`} value={u.name}>
+                              {u.name}
+                            </option>
+                          ))}
                           <option value={MANUAL_UNIT_SENTINEL}>
                             Lain-lain (Taip Nama Unit Manual)
                           </option>
@@ -1283,94 +1283,124 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     {manualUnitMode && (
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Taip Nama Subunit Unit Beruniform / Pasukan Bertugas
+                          Taip Nama Unit ({unitBesar})
                         </label>
                         <input
                           type="text"
                           value={unit}
                           onChange={(e) => setUnit(e.target.value)}
-                          placeholder="cth: Pengakap, TKRS, BSMM, Puteri Islam..."
+                          placeholder={`Taip nama unit bagi kategori ${unitBesar}...`}
                           required
                           className="w-full px-3 py-2 text-sm border border-[#0F3D5E]/40 rounded-lg bg-white"
                         />
                       </div>
                     )}
 
-                    {unitBeruniformUnits.length === 0 && !manualUnitMode && (
+                    {filteredSmallUnits.length === 0 && !manualUnitMode && (
                       <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                        Belum ada subunit Unit Beruniform didaftarkan dalam sistem. Pilih <strong>Lain-lain (Taip Nama Unit Manual)</strong> di atas atau daftarkan unit di menu <strong>Tetapan &amp; GAS</strong>.
+                        Belum ada unit <strong>{unitBesar}</strong> didaftarkan dalam sistem. Pilih <strong>Lain-lain (Taip Nama Unit Manual)</strong> di atas atau daftarkan unit di menu <strong>Tetapan &amp; GAS</strong>.
                       </p>
                     )}
                   </div>
                 ) : (
-                  /* Laporan Perjumpaan Mingguan */
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        1. Unit Besar Kokurikulum
-                      </label>
-                      <select
-                        value={unitBesar}
-                        onChange={(e) => handleChangeUnitBesar(e.target.value as KategoriUnit)}
-                        className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
-                      >
-                        {UNIT_BESAR_LIST.map((cat) => (
-                          <option key={cat} value={cat}>
-                            {cat}
-                          </option>
-                        ))}
-                      </select>
+                  /* Laporan Perjumpaan Mingguan: Unit Kecil ditapis ketat ikut Unit Besar */
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          1. Unit Besar Kokurikulum
+                        </label>
+                        <select
+                          value={unitBesar}
+                          onChange={(e) => handleChangeUnitBesar(e.target.value as KategoriUnit)}
+                          className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
+                        >
+                          {UNIT_BESAR_LIST.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          2. Unit Kecil ({unitBesar})
+                        </label>
+                        {filteredSmallUnits.length > 0 ? (
+                          <select
+                            value={weeklySelectValue}
+                            onChange={(e) => handleUnitSmallSelect(e.target.value)}
+                            required
+                            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                          >
+                            {filteredSmallUnits.map((u) => (
+                              <option key={`${unitBesar}-${u.name}`} value={u.name}>
+                                {u.name}
+                              </option>
+                            ))}
+                            <option value={MANUAL_UNIT_SENTINEL}>
+                              Lain-lain (Taip Nama Unit Manual)
+                            </option>
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={unit}
+                            onChange={(e) => setUnit(e.target.value)}
+                            placeholder={`Taip nama unit (${unitBesar})...`}
+                            required
+                            className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                          />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Minggu Perjumpaan
+                        </label>
+                        <select
+                          value={week}
+                          onChange={(e) => setWeek(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        >
+                          {periodOptions.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Tarikh Pelaksanaan
+                        </label>
+                        <input
+                          type="date"
+                          value={date}
+                          onChange={(e) => setDate(e.target.value)}
+                          required
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
+                        />
+                      </div>
                     </div>
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        2. Unit Kecil ({unitBesar})
-                      </label>
-                      <input
-                        type="text"
-                        list="opr-sub-unit-list"
-                        value={unit}
-                        onChange={(e) => setUnit(e.target.value)}
-                        placeholder="Pilih atau taip nama unit..."
-                        required
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                      />
-                      <datalist id="opr-sub-unit-list">
-                        {filteredSmallUnits.map((u) => (
-                          <option key={u.name} value={u.name} />
-                        ))}
-                      </datalist>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Minggu Perjumpaan
-                      </label>
-                      <select
-                        value={week}
-                        onChange={(e) => setWeek(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                      >
-                        {periodOptions.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Tarikh Pelaksanaan
-                      </label>
-                      <input
-                        type="date"
-                        value={date}
-                        onChange={(e) => setDate(e.target.value)}
-                        required
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
-                      />
-                    </div>
+                    {manualUnitMode && filteredSmallUnits.length > 0 && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Taip Nama Unit ({unitBesar})
+                        </label>
+                        <input
+                          type="text"
+                          value={unit}
+                          onChange={(e) => setUnit(e.target.value)}
+                          placeholder={`Taip nama unit bagi kategori ${unitBesar}...`}
+                          required
+                          className="w-full px-3 py-2 text-sm border border-[#0F3D5E]/40 rounded-lg bg-white"
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 

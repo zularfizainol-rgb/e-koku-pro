@@ -739,7 +739,7 @@ function doPost(e) {
         saveBase64ToDrive_(rawPreImg, (data.unit || 'Unit') + '_' + (data.week || 'W') + '_Img' + (preI + 1))
       );
     }
-  } else if (action === 'UPLOAD_CARTA' && data.fileData) {
+  } else if (action === 'UPLOAD_CARTA' && data.fileData && String(data.fileData).indexOf('data:') === 0) {
     preUploadedCartaUrl = saveBase64ToDrive_(data.fileData, 'Carta_' + data.unit + '_' + (data.fileName || 'carta'));
   } else if (action === 'SAVE_SILIBUS' && data.pdfData && String(data.pdfData).indexOf('data:') === 0) {
     preUploadedPdfUrl = saveBase64ToDrive_(data.pdfData, 'Silibus_' + data.unit + '_' + (data.pdfName || 'dokumen'));
@@ -980,17 +980,21 @@ function doPost(e) {
 
     if (action === 'UPLOAD_CARTA') {
       var cSheet = getSheetOrCreate_(ss, 'Carta_Unit');
-      var fileUrl = preUploadedCartaUrl || String(data.fileData || '');
+      var targetCartaUnit = String(data.unit || '').trim();
+      var targetCartaKey = normalizeUnitKeyGas_(targetCartaUnit);
       var updatedAt = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy');
       var cRows = readSheetRows_(ss, 'Carta_Unit');
       var foundIdx = -1;
       for (var ci = 0; ci < cRows.length; ci++) {
-        if (cRows[ci].unit === data.unit) { foundIdx = ci; break; }
+        if (normalizeUnitKeyGas_(cRows[ci].unit) === targetCartaKey) { foundIdx = ci; break; }
       }
+      var existingCartaUrl = foundIdx !== -1 ? String(cRows[foundIdx].fileUrl || '') : '';
+      var fileUrl = preUploadedCartaUrl || String(data.fileData || '') || existingCartaUrl;
+      var finalCartaName = String(data.fileName || (foundIdx !== -1 ? cRows[foundIdx].fileName : 'Carta') || 'Carta').trim();
       var cRow = writeRowByHeaders_(DB_CONFIG.SHEETS.Carta_Unit, {
-        unit: data.unit,
+        unit: targetCartaUnit,
         fileUrl: fileUrl,
-        fileName: data.fileName || 'Carta',
+        fileName: finalCartaName,
         updatedAt: updatedAt
       });
       if (foundIdx !== -1) {
@@ -1001,23 +1005,37 @@ function doPost(e) {
       return jsonOut_({ status: 'success', fileUrl: fileUrl, updatedAt: updatedAt });
     }
 
+    if (action === 'DELETE_CARTA') {
+      var dcSheet = getSheetOrCreate_(ss, 'Carta_Unit');
+      var dcKey = normalizeUnitKeyGas_(data.unit);
+      var dcRows = readSheetRows_(ss, 'Carta_Unit');
+      for (var dci = dcRows.length - 1; dci >= 0; dci--) {
+        if (normalizeUnitKeyGas_(dcRows[dci].unit) === dcKey) {
+          dcSheet.deleteRow(dci + 2);
+        }
+      }
+      return jsonOut_({ status: 'success', message: 'Carta organisasi telah dipadam.' });
+    }
+
     if (action === 'SAVE_SILIBUS') {
       var sSheet = getSheetOrCreate_(ss, 'Silibus_Unit');
+      var targetSilUnit = String(data.unit || '').trim();
+      var targetSilKey = normalizeUnitKeyGas_(targetSilUnit);
       var existingS = readSheetRows_(ss, 'Silibus_Unit');
       var pdfUrl = preUploadedPdfUrl || '';
-      if (!pdfUrl) {
+      if (!pdfUrl && !data.removePdf) {
         for (var si = 0; si < existingS.length; si++) {
-          if (existingS[si].unit === data.unit && existingS[si].pdfUrl) {
+          if (normalizeUnitKeyGas_(existingS[si].unit) === targetSilKey && existingS[si].pdfUrl) {
             pdfUrl = String(existingS[si].pdfUrl);
             break;
           }
         }
       }
-      var kept = existingS.filter(function (row) { return row.unit !== data.unit; });
+      var kept = existingS.filter(function (row) { return normalizeUnitKeyGas_(row.unit) !== targetSilKey; });
       var topics = data.topics || [];
       for (var tp = 0; tp < topics.length; tp++) {
         kept.push({
-          unit: data.unit,
+          unit: targetSilUnit,
           week: String(topics[tp].week || ''),
           topic: String(topics[tp].topic || ''),
           skill: String(topics[tp].skill || ''),
@@ -1033,6 +1051,39 @@ function doPost(e) {
         sSheet.getRange(2, 1, sMatrix.length, DB_CONFIG.SHEETS.Silibus_Unit.length).setValues(sMatrix);
       }
       return jsonOut_({ status: 'success', pdfUrl: pdfUrl });
+    }
+
+    if (action === 'DELETE_SILIBUS') {
+      var dsSheet = getSheetOrCreate_(ss, 'Silibus_Unit');
+      var dsKey = normalizeUnitKeyGas_(data.unit);
+      var dsMode = String(data.mode || 'all');
+      var dsRows = readSheetRows_(ss, 'Silibus_Unit');
+      var dsNext;
+      if (dsMode === 'pdf') {
+        dsNext = dsRows.map(function (row) {
+          if (normalizeUnitKeyGas_(row.unit) === dsKey) {
+            return {
+              unit: row.unit,
+              week: row.week,
+              topic: row.topic,
+              skill: row.skill,
+              done: Boolean(row.done === true || String(row.done).toLowerCase() === 'true'),
+              pdfUrl: ''
+            };
+          }
+          return row;
+        });
+      } else {
+        dsNext = dsRows.filter(function (row) { return normalizeUnitKeyGas_(row.unit) !== dsKey; });
+      }
+      if (dsSheet.getLastRow() > 1) {
+        dsSheet.getRange(2, 1, dsSheet.getLastRow() - 1, DB_CONFIG.SHEETS.Silibus_Unit.length).clearContent();
+      }
+      if (dsNext.length > 0) {
+        var dsMatrix = dsNext.map(function (obj) { return writeRowByHeaders_(DB_CONFIG.SHEETS.Silibus_Unit, obj); });
+        dsSheet.getRange(2, 1, dsMatrix.length, DB_CONFIG.SHEETS.Silibus_Unit.length).setValues(dsMatrix);
+      }
+      return jsonOut_({ status: 'success', message: dsMode === 'pdf' ? 'Dokumen PDF silibus telah dipadam.' : 'Silibus unit telah dipadam.' });
     }
 
     if (action === 'SAVE_MEMBER') {

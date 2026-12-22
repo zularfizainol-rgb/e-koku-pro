@@ -484,27 +484,45 @@ export function applyStaticAction<T = Record<string, unknown>>(
   }
 
   if (action === 'UPLOAD_CARTA') {
+    const cleanUnit = String(data?.unit || '');
+    const unitKey = normalizeUnitKey(cleanUnit);
     const updatedAt = new Date().toLocaleDateString('ms-MY');
-    const idx = db.carta.findIndex((c) => c.unit === data?.unit);
+    const idx = db.carta.findIndex((c) => normalizeUnitKey(c.unit) === unitKey);
+    const existingUrl = idx !== -1 ? db.carta[idx].fileUrl : '';
+    const rawFileData = String(data?.fileData || '');
     const row: CartaRow = {
-      unit: String(data?.unit || ''),
-      fileUrl: String(data?.fileData || ''),
-      fileName: String(data?.fileName || 'Carta'),
+      unit: cleanUnit,
+      fileUrl: rawFileData || existingUrl,
+      fileName: String(data?.fileName || (idx !== -1 ? db.carta[idx].fileName : 'Carta')),
       updatedAt,
     };
     if (idx !== -1) db.carta[idx] = row;
     else db.carta.push(row);
     writeStaticDb(db);
-    return { status: 'success', fileUrl: row.fileUrl } as unknown as { status: string; message?: string } & T;
+    return { status: 'success', fileUrl: row.fileUrl, updatedAt } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'DELETE_CARTA') {
+    const unitKey = normalizeUnitKey(String(data?.unit || ''));
+    db.carta = db.carta.filter((c) => normalizeUnitKey(c.unit) !== unitKey);
+    writeStaticDb(db);
+    return { status: 'success', message: 'Carta organisasi telah dipadam.' } as { status: string; message?: string } & T;
   }
 
   if (action === 'SAVE_SILIBUS') {
-    const existingPdf = db.silibus.find((s) => s.unit === data?.unit && s.pdfUrl)?.pdfUrl || '';
-    const pdfUrl = data?.pdfData ? String(data.pdfData) : existingPdf;
-    db.silibus = db.silibus.filter((s) => s.unit !== data?.unit);
+    const cleanUnit = String(data?.unit || '');
+    const unitKey = normalizeUnitKey(cleanUnit);
+    const existingPdf =
+      db.silibus.find((s) => normalizeUnitKey(s.unit) === unitKey && s.pdfUrl)?.pdfUrl || '';
+    const pdfUrl = data?.pdfData
+      ? String(data.pdfData)
+      : data?.removePdf
+        ? ''
+        : existingPdf;
+    db.silibus = db.silibus.filter((s) => normalizeUnitKey(s.unit) !== unitKey);
     for (const t of data?.topics || []) {
       db.silibus.push({
-        unit: String(data?.unit || ''),
+        unit: cleanUnit,
         week: String(t.week || ''),
         topic: String(t.topic || ''),
         skill: String(t.skill || ''),
@@ -514,6 +532,21 @@ export function applyStaticAction<T = Record<string, unknown>>(
     }
     writeStaticDb(db);
     return { status: 'success', pdfUrl } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'DELETE_SILIBUS') {
+    const unitKey = normalizeUnitKey(String(data?.unit || ''));
+    const mode = String(data?.mode || 'all');
+    if (mode === 'pdf') {
+      db.silibus = db.silibus.map((s) =>
+        normalizeUnitKey(s.unit) === unitKey ? { ...s, pdfUrl: '' } : s
+      );
+      writeStaticDb(db);
+      return { status: 'success', message: 'Dokumen PDF silibus telah dipadam.' } as { status: string; message?: string } & T;
+    }
+    db.silibus = db.silibus.filter((s) => normalizeUnitKey(s.unit) !== unitKey);
+    writeStaticDb(db);
+    return { status: 'success', message: 'Silibus unit telah dipadam.' } as { status: string; message?: string } & T;
   }
 
   if (action === 'SAVE_MEMBER' || action === 'SAVE_MEMBERS_BATCH') {
