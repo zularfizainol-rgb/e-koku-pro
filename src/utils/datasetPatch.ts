@@ -318,8 +318,8 @@ export function applyDatasetMutation(
         kelas: kelasVal,
         kategori: kategoriVal,
         unit: cleanUnit,
-        jawatan: String(item.jawatan || 'Ahli Biasa').trim(),
-        skorJawatan: Number(item.skorJawatan || 2),
+        jawatan: String(item.jawatan || 'Ahli Aktif').trim(),
+        skorJawatan: Number(item.skorJawatan || 4),
         jantina: item.jantina ? String(item.jantina).trim() : undefined,
       };
       if (idx !== -1) {
@@ -377,6 +377,25 @@ export function applyDatasetMutation(
     if (idx !== -1) nextKehadiran[idx] = rec;
     else nextKehadiran.push(rec);
     return { ...prev, kehadiran: nextKehadiran };
+  }
+
+  if (action === 'RESET_ATTENDANCE') {
+    const mode = String(data.mode || 'single');
+    if (mode === 'all') {
+      return { ...prev, kehadiran: [] };
+    }
+    const unitKey = normalizeUnitKey(String(data.unit || ''));
+    const weekKey = String(data.week || '').trim().toLowerCase();
+    return {
+      ...prev,
+      kehadiran: prev.kehadiran.filter(
+        (k) =>
+          !(
+            normalizeUnitKey(k.unit) === unitKey &&
+            String(k.week || '').trim().toLowerCase() === weekKey
+          )
+      ),
+    };
   }
 
   if (action === 'SAVE_UNIT') {

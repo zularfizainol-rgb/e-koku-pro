@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Pencil,
   Printer,
+  RotateCcw,
   Search,
   Trash2,
   UserCheck,
@@ -78,6 +79,12 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [savingAtt, setSavingAtt] = useState(false);
   const [attMessage, setAttMessage] = useState('');
   const [attError, setAttError] = useState('');
+  const [confirmResetAtt, setConfirmResetAtt] = useState<
+    | { kind: 'single'; unit: string; week: string; date?: string }
+    | { kind: 'all' }
+    | null
+  >(null);
+  const [resettingAtt, setResettingAtt] = useState(false);
 
   // Member modal & delete state
   const [showMemberModal, setShowMemberModal] = useState(false);
@@ -90,7 +97,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [jantina, setJantina] = useState<'L' | 'P'>('L');
   const [memberKategori, setMemberKategori] = useState<KategoriUnit>('Unit Beruniform');
   const [memberUnit, setMemberUnit] = useState(units[0]?.name || '');
-  const [jawatan, setJawatan] = useState(JAWATAN_PAJSK[0].label);
+  const [jawatan, setJawatan] = useState('Ahli Aktif');
   const [savingMember, setSavingMember] = useState(false);
   const [memberError, setMemberError] = useState('');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState<AhliJawatan | null>(null);
@@ -170,21 +177,24 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
         noIc: cleanNoIc || cleanSid ? sid : row.noIc,
         tahun: normTahun,
         unit: unitClean,
-        jawatan: row.jawatan || 'Ahli Biasa',
-        skorJawatan: Number(row.skorJawatan || 2),
+        jawatan: row.jawatan || 'Ahli Aktif',
+        skorJawatan: Number(row.skorJawatan || 4),
       };
 
       const prev = map.get(key);
       if (!prev) {
         map.set(key, normalizedRow);
       } else {
+        const useNextJawatan =
+          normalizedRow.skorJawatan > prev.skorJawatan ||
+          (normalizedRow.skorJawatan === prev.skorJawatan &&
+            Boolean(normalizedRow.jawatan) &&
+            normalizedRow.jawatan !== 'Ahli Biasa' &&
+            normalizedRow.jawatan !== 'Ahli Aktif');
         map.set(key, {
           ...prev,
           ...normalizedRow,
-          jawatan:
-            normalizedRow.jawatan && normalizedRow.jawatan !== 'Ahli Biasa'
-              ? normalizedRow.jawatan
-              : prev.jawatan,
+          jawatan: useNextJawatan ? normalizedRow.jawatan : prev.jawatan,
           skorJawatan: Math.max(normalizedRow.skorJawatan, prev.skorJawatan),
           jantina: normalizedRow.jantina || prev.jantina,
           kategori: normalizedRow.kategori || prev.kategori,
@@ -478,6 +488,82 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     }
   }
 
+  const currentSavedAttendance = useMemo(() => {
+    if (selectedUnit === 'Semua') return null;
+    const targetUnitKey = normalizeUnitKey(selectedUnit);
+    const targetWeekKey = selectedWeek.trim().toLowerCase();
+    return (
+      kehadiran.find(
+        (k) =>
+          normalizeUnitKey(k.unit) === targetUnitKey &&
+          String(k.week || '').trim().toLowerCase() === targetWeekKey
+      ) || null
+    );
+  }, [selectedUnit, selectedWeek, kehadiran]);
+
+  function handleToolbarResetClick() {
+    if (selectedUnit === 'Semua') return;
+    setAttMessage('');
+    setAttError('');
+    if (currentSavedAttendance) {
+      setConfirmResetAtt({
+        kind: 'single',
+        unit: currentSavedAttendance.unit,
+        week: currentSavedAttendance.week,
+        date: currentSavedAttendance.date,
+      });
+    } else if (absentIds.length > 0) {
+      setAbsentIds([]);
+      setAttMessage(
+        `Tanda tidak hadir bagi ${selectedUnit} (${selectedWeek}) telah dikosongkan.`
+      );
+    }
+  }
+
+  async function handleConfirmResetAttendance() {
+    if (!confirmResetAtt) return;
+    setResettingAtt(true);
+    setAttMessage('');
+    setAttError('');
+    try {
+      if (confirmResetAtt.kind === 'all') {
+        const res = await postEkokuAction<{ removedCount?: number }>(
+          'RESET_ATTENDANCE',
+          { mode: 'all' }
+        );
+        await onRefresh();
+        setAbsentIds([]);
+        setAttMessage(
+          res.message || 'Semua rekod kehadiran berjaya direset.'
+        );
+      } else {
+        await postEkokuAction('RESET_ATTENDANCE', {
+          mode: 'single',
+          unit: confirmResetAtt.unit,
+          week: confirmResetAtt.week,
+        });
+        await onRefresh();
+        if (
+          normalizeUnitKey(selectedUnit) === normalizeUnitKey(confirmResetAtt.unit) &&
+          selectedWeek.trim().toLowerCase() === confirmResetAtt.week.trim().toLowerCase()
+        ) {
+          setAbsentIds([]);
+        }
+        setAttMessage(
+          `Rekod kehadiran ${confirmResetAtt.unit} (${confirmResetAtt.week}) telah direset. Guru boleh merekod semula pada minggu/tarikh yang betul.`
+        );
+      }
+      setConfirmResetAtt(null);
+    } catch (err) {
+      setAttError(
+        err instanceof Error ? err.message : 'Gagal mereset rekod kehadiran.'
+      );
+      setConfirmResetAtt(null);
+    } finally {
+      setResettingAtt(false);
+    }
+  }
+
   function openEditMember(m?: AhliJawatan) {
     setMemberError('');
     if (m) {
@@ -544,7 +630,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
         unit: memberUnit.trim(),
         kategori: memberKategori,
         jawatan,
-        skorJawatan: skorObj?.skor ?? 2,
+        skorJawatan: skorObj?.skor ?? 4,
       });
       await onRefresh();
       setShowMemberModal(false);
@@ -693,20 +779,42 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
               />
             </div>
 
-            <button
-              type="button"
-              disabled={savingAtt || selectedUnit === 'Semua' || totalAhli === 0}
-              onClick={handleSaveAttendance}
-              title={
-                selectedUnit === 'Semua'
-                  ? 'Pilih Sub Unit tertentu untuk menyimpan rekod kehadiran'
-                  : 'Simpan Kehadiran'
-              }
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
-            >
-              <Save className="w-4 h-4" />
-              <span>{savingAtt ? 'Menyimpan...' : 'Simpan Kehadiran'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={savingAtt || selectedUnit === 'Semua' || totalAhli === 0}
+                onClick={handleSaveAttendance}
+                title={
+                  selectedUnit === 'Semua'
+                    ? 'Pilih Sub Unit tertentu untuk menyimpan rekod kehadiran'
+                    : 'Simpan Kehadiran'
+                }
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>{savingAtt ? 'Menyimpan...' : 'Simpan'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={
+                  resettingAtt ||
+                  selectedUnit === 'Semua' ||
+                  (!currentSavedAttendance && absentIds.length === 0)
+                }
+                onClick={handleToolbarResetClick}
+                title={
+                  currentSavedAttendance
+                    ? `Reset rekod kehadiran ${selectedUnit} (${selectedWeek})`
+                    : absentIds.length > 0
+                      ? 'Kosongkan tanda tidak hadir semasa'
+                      : 'Tiada rekod atau tanda untuk direset'
+                }
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 text-sm font-semibold text-rose-700 bg-white border border-rose-200 rounded-lg hover:bg-rose-50 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Reset</span>
+              </button>
+            </div>
           </div>
 
           {/* 3-Stream Summary Strip (Tahun 4, Tahun 5, Tahun 6) */}
@@ -1194,25 +1302,56 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                     <span className="text-red-700 ml-2">({totalAbsent} Tidak Hadir)</span>
                   )}
                 </span>
-                <button
-                  type="button"
-                  disabled={savingAtt || totalAhli === 0}
-                  onClick={handleSaveAttendance}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>{savingAtt ? 'Menyimpan...' : 'Simpan Kehadiran'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={
+                      resettingAtt ||
+                      (!currentSavedAttendance && absentIds.length === 0)
+                    }
+                    onClick={handleToolbarResetClick}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 bg-white border border-rose-200 rounded-lg hover:bg-rose-50 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>
+                      {currentSavedAttendance ? 'Reset Kehadiran' : 'Kosongkan Tanda'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAtt || totalAhli === 0}
+                    onClick={handleSaveAttendance}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingAtt ? 'Menyimpan...' : 'Simpan Kehadiran'}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
           {/* Historical Attendance Log */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden no-print">
-            <div className="px-6 py-4 border-b border-slate-200">
-              <h2 className="text-base font-semibold text-slate-900">
-                Log Rekod Kehadiran Tersimpan
-              </h2>
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Log Rekod Kehadiran Tersimpan
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Jika tersilap masukkan kehadiran pada tarikh atau minggu yang salah, tekan butang Reset untuk memadam rekod tersebut.
+                </p>
+              </div>
+              {kehadiran.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAtt({ kind: 'all' })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Semua Kehadiran ({kehadiran.length})</span>
+                </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
@@ -1223,12 +1362,13 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                     <th className="py-3 px-5">Tarikh</th>
                     <th className="py-3 px-5 text-right">Hadir / Jumlah</th>
                     <th className="py-3 px-5">Murid Tidak Hadir</th>
+                    <th className="py-3 px-5 text-right whitespace-nowrap">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleLogs.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-500 text-xs">
+                      <td colSpan={6} className="py-8 text-center text-slate-500 text-xs">
                         Belum ada rekod kehadiran disimpan untuk tapisan ini.
                       </td>
                     </tr>
@@ -1245,6 +1385,24 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                         </td>
                         <td className="py-3 px-5 text-xs text-slate-600">
                           {k.absentNames ? k.absentNames : 'Semua Hadir (100%)'}
+                        </td>
+                        <td className="py-3 px-5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmResetAtt({
+                                kind: 'single',
+                                unit: k.unit,
+                                week: k.week,
+                                date: k.date,
+                              })
+                            }
+                            aria-label={`Reset kehadiran ${k.unit} ${k.week}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-rose-700 bg-white border border-rose-200 rounded-md hover:bg-rose-50 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset</span>
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -1752,6 +1910,62 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                 className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
               >
                 {deletingMember ? 'Memadam...' : 'Padam'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Pengesahan Reset Kehadiran */}
+      {confirmResetAtt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-rose-50 text-rose-600 shrink-0">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {confirmResetAtt.kind === 'all'
+                    ? 'Reset Semua Rekod Kehadiran?'
+                    : 'Reset Rekod Kehadiran?'}
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  {confirmResetAtt.kind === 'all' ? (
+                    <>
+                      Semua <span className="font-semibold text-slate-900">{kehadiran.length}</span>{' '}
+                      rekod kehadiran tersimpan akan dipadam. Data murid, senarai unit dan laporan OPR{' '}
+                      <span className="font-semibold text-slate-900">tidak</span> akan terjejas.
+                    </>
+                  ) : (
+                    <>
+                      Rekod kehadiran bagi{' '}
+                      <span className="font-semibold text-slate-900">
+                        {confirmResetAtt.unit}
+                      </span>{' '}
+                      ({confirmResetAtt.week}
+                      {confirmResetAtt.date ? ` · Tarikh: ${confirmResetAtt.date}` : ''})
+                      akan dipadam supaya guru boleh mengisi semula pada tarikh atau minggu yang betul.
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setConfirmResetAtt(null)}
+                disabled={resettingAtt}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmResetAttendance}
+                disabled={resettingAtt}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                {resettingAtt ? 'Mereset...' : 'Ya, Reset Kehadiran'}
               </button>
             </div>
           </div>

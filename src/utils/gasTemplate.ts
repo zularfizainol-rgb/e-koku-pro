@@ -373,7 +373,7 @@ function dedupeAhliRows_(rawRows) {
     var sTahun = normalizeTahunGas_(pickField_(a, ['tahun', 'aliran', 'darjah', 'tingkatan']), sKelas);
     var sJantina = pickField_(a, ['jantina', 'gender']);
     var singleUnit = pickField_(a, ['unit', 'unitKokurikulum', 'namaUnit', 'subunit']).replace(/\\s+/g, ' ');
-    var rawSkor = Number(pickField_(a, ['skorJawatan', 'skor']) || a.skorJawatan || 2);
+    var rawSkor = Number(pickField_(a, ['skorJawatan', 'skor']) || a.skorJawatan || 4);
     if (singleUnit) {
       expanded.push({
         studentId: sId,
@@ -383,8 +383,8 @@ function dedupeAhliRows_(rawRows) {
         kelas: sKelas,
         kategori: normalizeKategoriGas_(pickField_(a, ['kategori', 'kategoriUnit', 'unitUtama', 'jenis'])) || '',
         unit: singleUnit,
-        jawatan: pickField_(a, ['jawatan', 'jawatanUnit']) || 'Ahli Biasa',
-        skorJawatan: isFinite(rawSkor) ? rawSkor : 2,
+        jawatan: pickField_(a, ['jawatan', 'jawatanUnit']) || 'Ahli Aktif',
+        skorJawatan: isFinite(rawSkor) ? rawSkor : 4,
         jantina: sJantina || ''
       });
     } else {
@@ -405,8 +405,8 @@ function dedupeAhliRows_(rawRows) {
             kelas: sKelas,
             kategori: pairs[pi].cat,
             unit: uVal,
-            jawatan: pickField_(a, pairs[pi].jKeys) || 'Ahli Biasa',
-            skorJawatan: isFinite(rawSkor) ? rawSkor : 2,
+            jawatan: pickField_(a, pairs[pi].jKeys) || 'Ahli Aktif',
+            skorJawatan: isFinite(rawSkor) ? rawSkor : 4,
             jantina: sJantina || ''
           });
         }
@@ -468,13 +468,16 @@ function dedupeAhliRows_(rawRows) {
       tahun: item.tahun,
       kelas: item.kelas,
       unit: item.unit,
-      jawatan: item.jawatan || 'Ahli Biasa',
-      skorJawatan: Number(item.skorJawatan || 2),
+      jawatan: item.jawatan || 'Ahli Aktif',
+      skorJawatan: Number(item.skorJawatan || 4),
       jantina: item.jantina || '',
       kategori: item.kategori || ''
     };
     if (seenMap[dedupeKey] !== undefined) {
       var prev = deduped[seenMap[dedupeKey]];
+      var nextSkor = Number(cleanRow.skorJawatan || 4);
+      var prevSkor = Number(prev.skorJawatan || 4);
+      var useNextJ = nextSkor > prevSkor || (nextSkor === prevSkor && cleanRow.jawatan && cleanRow.jawatan !== 'Ahli Biasa' && cleanRow.jawatan !== 'Ahli Aktif');
       deduped[seenMap[dedupeKey]] = {
         studentId: cleanRow.studentId || prev.studentId,
         noIc: cleanRow.noIc || prev.noIc,
@@ -482,8 +485,8 @@ function dedupeAhliRows_(rawRows) {
         tahun: cleanRow.tahun || prev.tahun,
         kelas: cleanRow.kelas || prev.kelas,
         unit: cleanRow.unit || prev.unit,
-        jawatan: cleanRow.jawatan && cleanRow.jawatan !== 'Ahli Biasa' ? cleanRow.jawatan : (prev.jawatan || cleanRow.jawatan),
-        skorJawatan: Math.max(Number(cleanRow.skorJawatan || 2), Number(prev.skorJawatan || 2)),
+        jawatan: useNextJ ? cleanRow.jawatan : (prev.jawatan || cleanRow.jawatan),
+        skorJawatan: Math.max(nextSkor, prevSkor),
         jantina: cleanRow.jantina || prev.jantina,
         kategori: cleanRow.kategori || prev.kategori
       };
@@ -1105,8 +1108,8 @@ function doPost(e) {
         tahun: normalizeTahunGas_(data.tahun, singleKelas),
         kelas: singleKelas,
         unit: singleUnit,
-        jawatan: String(data.jawatan || 'Ahli Biasa').trim(),
-        skorJawatan: Number(data.skorJawatan || 2),
+        jawatan: String(data.jawatan || 'Ahli Aktif').trim(),
+        skorJawatan: Number(data.skorJawatan || 4),
         jantina: data.jantina ? String(data.jantina).trim() : '',
         kategori: data.kategori ? String(data.kategori).trim() : ''
       };
@@ -1213,8 +1216,8 @@ function doPost(e) {
           tahun: normalizeTahunGas_(item.tahun, cleanKelas),
           kelas: cleanKelas,
           unit: cleanUnit,
-          jawatan: String(item.jawatan || 'Ahli Biasa').trim(),
-          skorJawatan: Number(item.skorJawatan || 2),
+          jawatan: String(item.jawatan || 'Ahli Aktif').trim(),
+          skorJawatan: Number(item.skorJawatan || 4),
           jantina: item.jantina ? String(item.jantina).trim() : '',
           kategori: katVal
         };
@@ -1333,6 +1336,44 @@ function doPost(e) {
         }
       }
       return jsonOut_({ status: 'success', message: 'Rekod kehadiran disimpan!' });
+    }
+
+    if (action === 'RESET_ATTENDANCE') {
+      var rkSheet = getSheetOrCreate_(ss, 'Rekod_Kehadiran');
+      var rkHeaders = getSheetHeaders_(rkSheet, DB_CONFIG.SHEETS.Rekod_Kehadiran);
+      var rkMode = String(data.mode || 'single');
+      if (rkMode === 'all') {
+        var rkTotalRows = Math.max(0, rkSheet.getLastRow() - 1);
+        if (rkTotalRows > 0) {
+          rkSheet.getRange(2, 1, rkTotalRows, Math.max(rkHeaders.length, rkSheet.getLastColumn())).clearContent();
+        }
+        return jsonOut_({
+          status: 'success',
+          removedCount: rkTotalRows,
+          message: 'Semua ' + rkTotalRows + ' rekod kehadiran telah direset.'
+        });
+      }
+      var rkTargetUnit = String(data.unit || '').trim();
+      var rkTargetWeek = String(data.week || '').trim();
+      var rkUnitKey = normalizeUnitKeyGas_(rkTargetUnit);
+      var rkWeekKey = rkTargetWeek.toLowerCase();
+      var rkUnitCol = rkHeaders.indexOf('unit');
+      var rkWeekCol = rkHeaders.indexOf('week');
+      var rkValues = rkSheet.getLastRow() >= 2 ? rkSheet.getDataRange().getValues() : [];
+      var rkRemoved = 0;
+      for (var rki = rkValues.length - 1; rki >= 1; rki--) {
+        var curUnit = rkUnitCol !== -1 ? normalizeUnitKeyGas_(rkValues[rki][rkUnitCol]) : '';
+        var curWeek = rkWeekCol !== -1 ? String(rkValues[rki][rkWeekCol] || '').trim().toLowerCase() : '';
+        if (curUnit === rkUnitKey && curWeek === rkWeekKey) {
+          rkSheet.deleteRow(rki + 1);
+          rkRemoved++;
+        }
+      }
+      return jsonOut_({
+        status: 'success',
+        removedCount: rkRemoved,
+        message: 'Rekod kehadiran ' + rkTargetUnit + ' (' + rkTargetWeek + ') telah direset.'
+      });
     }
 
     if (action === 'SYNC_AND_CLEAN_DB') {

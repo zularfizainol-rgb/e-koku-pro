@@ -123,7 +123,7 @@ const FORMAT_COLUMNS = [
     header: 'Jawatan Beruniform',
     wajib: 'Pilihan',
     contoh: 'Pengerusi',
-    nota: 'Lalai: Ahli Biasa (2 markah) jika dikosongkan.',
+    nota: 'Lalai: Ahli Aktif (4 markah) jika dikosongkan.',
   },
   {
     header: 'Kelab & Persatuan',
@@ -135,7 +135,7 @@ const FORMAT_COLUMNS = [
     header: 'Jawatan Kelab',
     wajib: 'Pilihan',
     contoh: 'Setiausaha',
-    nota: 'Lalai: Ahli Biasa (2 markah) jika dikosongkan.',
+    nota: 'Lalai: Ahli Aktif (4 markah) jika dikosongkan.',
   },
   {
     header: 'Sukan & Permainan',
@@ -147,7 +147,7 @@ const FORMAT_COLUMNS = [
     header: 'Jawatan Sukan',
     wajib: 'Pilihan',
     contoh: 'Ahli Aktif',
-    nota: 'Lalai: Ahli Biasa (2 markah) jika dikosongkan.',
+    nota: 'Lalai: Ahli Aktif (4 markah) jika dikosongkan.',
   },
   {
     header: 'Rumah Sukan',
@@ -158,8 +158,8 @@ const FORMAT_COLUMNS = [
   {
     header: 'Jawatan Rumah Sukan',
     wajib: 'Pilihan',
-    contoh: 'Ahli Biasa',
-    nota: 'Lalai: Ahli Biasa (2 markah) jika dikosongkan.',
+    contoh: 'Ahli Aktif',
+    nota: 'Lalai: Ahli Aktif (4 markah) jika dikosongkan.',
   },
 ];
 
@@ -348,13 +348,13 @@ function resolveUploadedUnitName(
 
 function matchJawatan(rawJawatan: string): { label: string; skor: number } {
   const cleaned = rawJawatan.trim().toLowerCase();
-  if (!cleaned) return { label: 'Ahli Biasa', skor: 2 };
+  if (!cleaned) return { label: 'Ahli Aktif', skor: 4 };
   const exact = JAWATAN_PAJSK.find((j) => j.label.toLowerCase() === cleaned);
   if (exact) return exact;
   const partial = JAWATAN_PAJSK.find(
     (j) => cleaned.includes(j.label.toLowerCase()) || j.label.toLowerCase().includes(cleaned)
   );
-  return partial || { label: rawJawatan.trim(), skor: 2 };
+  return partial || { label: rawJawatan.trim(), skor: 4 };
 }
 
 export const StudentDataView: React.FC<StudentDataViewProps> = ({
@@ -415,13 +415,13 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   const [jawatanBeruniform, setJawatanBeruniform] = useState('Ahli Aktif');
 
   const [unitKelab, setUnitKelab] = useState('');
-  const [jawatanKelab, setJawatanKelab] = useState('Ahli Biasa');
+  const [jawatanKelab, setJawatanKelab] = useState('Ahli Aktif');
 
   const [unitSukan, setUnitSukan] = useState('');
-  const [jawatanSukan, setJawatanSukan] = useState('Ahli Biasa');
+  const [jawatanSukan, setJawatanSukan] = useState('Ahli Aktif');
 
   const [unitRumah, setUnitRumah] = useState('');
-  const [jawatanRumah, setJawatanRumah] = useState('Ahli Biasa');
+  const [jawatanRumah, setJawatanRumah] = useState('Ahli Aktif');
 
   const [savingStudent, setSavingStudent] = useState(false);
 
@@ -657,7 +657,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       },
       {
         'Nama Lajur': 'Jawatan Beruniform / Kelab / Sukan / Rumah Sukan',
-        Penerangan: 'Jawatan PAJSK murid bagi setiap unit (kosongkan untuk Ahli Biasa)',
+        Penerangan: 'Jawatan PAJSK murid bagi setiap unit (kosongkan untuk Ahli Aktif)',
         'Nilai Sah': JAWATAN_PAJSK.map((j) => `${j.label} (${j.skor}m)`).join(', '),
       },
     ];
@@ -1188,13 +1188,13 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       setKelas(profile.kelas);
       setJantina(profile.jantina);
       setUnitBeruniform(profile.beruniform?.unit || '');
-      setJawatanBeruniform(profile.beruniform?.jawatan || 'Ahli Biasa');
+      setJawatanBeruniform(profile.beruniform?.jawatan || 'Ahli Aktif');
       setUnitKelab(profile.kelab?.unit || '');
-      setJawatanKelab(profile.kelab?.jawatan || 'Ahli Biasa');
+      setJawatanKelab(profile.kelab?.jawatan || 'Ahli Aktif');
       setUnitSukan(profile.sukan?.unit || '');
-      setJawatanSukan(profile.sukan?.jawatan || 'Ahli Biasa');
+      setJawatanSukan(profile.sukan?.jawatan || 'Ahli Aktif');
       setUnitRumah(profile.rumah?.unit || '');
-      setJawatanRumah(profile.rumah?.jawatan || 'Ahli Biasa');
+      setJawatanRumah(profile.rumah?.jawatan || 'Ahli Aktif');
     } else {
       setEditingOriginalId(null);
       setEditingOriginalUnits([]);
@@ -1204,13 +1204,13 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       setKelas('4 Bestari');
       setJantina('L');
       setUnitBeruniform(unitsBeruniform[0]?.name || '');
-      setJawatanBeruniform('Ahli Biasa');
+      setJawatanBeruniform('Ahli Aktif');
       setUnitKelab(unitsKelab[0]?.name || '');
-      setJawatanKelab('Ahli Biasa');
+      setJawatanKelab('Ahli Aktif');
       setUnitSukan(unitsSukan[0]?.name || '');
-      setJawatanSukan('Ahli Biasa');
+      setJawatanSukan('Ahli Aktif');
       setUnitRumah(unitsRumah[0]?.name || '');
-      setJawatanRumah('Ahli Biasa');
+      setJawatanRumah('Ahli Aktif');
     }
     setShowModal(true);
   }

@@ -873,8 +873,8 @@ async function startServer() {
           kelas: kelasVal,
           kategori: kategoriVal,
           unit: targetUnit,
-          jawatan: String(m.jawatan || 'Ahli Biasa').trim(),
-          skorJawatan: Number(m.skorJawatan || 2),
+          jawatan: String(m.jawatan || 'Ahli Aktif').trim(),
+          skorJawatan: Number(m.skorJawatan || 4),
           jantina: m.jantina ? String(m.jantina).trim() : undefined,
         };
         if (idx !== -1) {
@@ -928,8 +928,8 @@ async function startServer() {
             kelas: kelasVal,
             kategori: kategoriVal,
             unit: targetUnit,
-            jawatan: String(m.jawatan || 'Ahli Biasa').trim(),
-            skorJawatan: Number(m.skorJawatan || 2),
+            jawatan: String(m.jawatan || 'Ahli Aktif').trim(),
+            skorJawatan: Number(m.skorJawatan || 4),
             jantina: m.jantina ? String(m.jantina).trim() : undefined,
           };
           if (idx !== -1) {
@@ -980,6 +980,48 @@ async function startServer() {
         }
         writeDb(db);
         res.json({ status: 'success', message: 'Rekod kehadiran disimpan secara efisien!' });
+        return;
+      }
+
+      if (action === 'RESET_ATTENDANCE') {
+        const mode = String(data?.mode || 'single');
+        if (mode === 'all') {
+          const removedCount = db.kehadiran.length;
+          db.kehadiran = [];
+          writeDb(db);
+          res.json({
+            status: 'success',
+            removedCount,
+            message: `Semua ${removedCount} rekod kehadiran telah direset.`,
+          });
+          return;
+        }
+        const cleanUnit = String(data?.unit || '').trim();
+        const cleanWeek = String(data?.week || '').trim();
+        const targetUnitKey = normalizeUnitKeyServer(cleanUnit);
+        const targetWeekKey = cleanWeek.toLowerCase();
+        const beforeCount = db.kehadiran.length;
+        db.kehadiran = db.kehadiran.filter(
+          (k) =>
+            !(
+              normalizeUnitKeyServer(k.unit) === targetUnitKey &&
+              String(k.week || '').trim().toLowerCase() === targetWeekKey
+            )
+        );
+        const removedCount = Math.max(0, beforeCount - db.kehadiran.length);
+        if (removedCount === 0) {
+          res.status(404).json({
+            status: 'error',
+            message: 'Rekod kehadiran yang hendak direset tidak ditemui.',
+          });
+          return;
+        }
+        writeDb(db);
+        res.json({
+          status: 'success',
+          removedCount,
+          message: `Rekod kehadiran ${cleanUnit} (${cleanWeek}) telah direset.`,
+        });
         return;
       }
 

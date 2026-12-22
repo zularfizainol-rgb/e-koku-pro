@@ -587,8 +587,8 @@ export function applyStaticAction<T = Record<string, unknown>>(
         kelas: kelasVal,
         kategori: kategoriVal,
         unit: targetUnit,
-        jawatan: String(m.jawatan || 'Ahli Biasa').trim(),
-        skorJawatan: Number(m.skorJawatan || 2),
+        jawatan: String(m.jawatan || 'Ahli Aktif').trim(),
+        skorJawatan: Number(m.skorJawatan || 4),
         jantina: m.jantina ? String(m.jantina).trim() : undefined,
       };
       if (idx !== -1) db.ahli[idx] = record;
@@ -643,6 +643,37 @@ export function applyStaticAction<T = Record<string, unknown>>(
     else db.kehadiran.push(record);
     writeStaticDb(db);
     return { status: 'success', message: 'Rekod kehadiran disimpan.' } as { status: string; message?: string } & T;
+  }
+
+  if (action === 'RESET_ATTENDANCE') {
+    const mode = String(data?.mode || 'single');
+    if (mode === 'all') {
+      const removedCount = db.kehadiran.length;
+      db.kehadiran = [];
+      writeStaticDb(db);
+      return {
+        status: 'success',
+        removedCount,
+        message: `Semua ${removedCount} rekod kehadiran telah direset.`,
+      } as unknown as { status: string; message?: string } & T;
+    }
+    const targetUnitKey = normalizeUnitKey(String(data?.unit || ''));
+    const targetWeekKey = String(data?.week || '').trim().toLowerCase();
+    const beforeCount = db.kehadiran.length;
+    db.kehadiran = db.kehadiran.filter(
+      (k) =>
+        !(
+          normalizeUnitKey(k.unit) === targetUnitKey &&
+          String(k.week || '').trim().toLowerCase() === targetWeekKey
+        )
+    );
+    const removedCount = Math.max(0, beforeCount - db.kehadiran.length);
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      removedCount,
+      message: `Rekod kehadiran ${String(data?.unit || '')} (${String(data?.week || '')}) telah direset.`,
+    } as unknown as { status: string; message?: string } & T;
   }
 
   if (action === 'SYNC_AND_CLEAN_DB') {
