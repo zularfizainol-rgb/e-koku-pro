@@ -61,7 +61,7 @@ const SHEET_SCHEMA = [
     sheet: 'Laporan_OPR',
     columns:
       'id, reportCategory, type, unit, week, date, attendance, participantCount, achievement, pikebm, kbat, title, summary, impact, teacher, status, verifiedBy, verifiedDate, img1..img6',
-    desc: 'Rekod laporan OPR serta pautan 6 gambar di Google Drive.',
+    desc: 'Rekod laporan OPR serta pautan sehingga 4 gambar di Google Drive.',
   },
   {
     sheet: 'Takwim_Koku',

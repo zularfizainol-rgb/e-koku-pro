@@ -610,6 +610,8 @@ export async function fetchEkokuData(): Promise<EkokuDataset> {
 export async function postEkokuAction<T = Record<string, unknown>>(
   action:
     | 'SUBMIT_REPORT'
+    | 'UPDATE_REPORT'
+    | 'DELETE_REPORT'
     | 'VERIFY_REPORT'
     | 'ADD_TAKWIM'
     | 'UPDATE_TAKWIM_STATUS'

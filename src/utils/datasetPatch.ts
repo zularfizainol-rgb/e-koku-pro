@@ -76,11 +76,12 @@ export function applyDatasetMutation(
   }
 
   if (action === 'SUBMIT_REPORT') {
-    const imgUrls = Array.isArray(response?.imageUrls)
+    const rawImgs = Array.isArray(response?.imageUrls)
       ? (response?.imageUrls as string[])
       : Array.isArray(data.customImages)
         ? (data.customImages as string[])
-        : ['', '', '', '', '', ''];
+        : [];
+    const imgUrls = Array.from({ length: 4 }, (_, i) => String(rawImgs[i] || ''));
     const rep: LaporanOPR = {
       id: Number(data.id) || Date.now(),
       reportCategory: data.reportCategory || 'Laporan Perjumpaan Mingguan',
@@ -108,6 +109,59 @@ export function applyDatasetMutation(
         ? upsertUnitInList(prev.units, rep.unit, rep.type)
         : prev.units;
     return { ...prev, reports: nextReports, units: nextUnits };
+  }
+
+  if (action === 'UPDATE_REPORT') {
+    const targetId = String(data.id);
+    const rawImgs = Array.isArray(response?.imageUrls)
+      ? (response?.imageUrls as string[])
+      : Array.isArray(data.customImages)
+        ? (data.customImages as string[])
+        : [];
+    const imgUrls = Array.from({ length: 4 }, (_, i) => String(rawImgs[i] || ''));
+    let updatedUnit: { unit: string; type: string; isComp: boolean } | null = null;
+    const nextReports = prev.reports.map((r) => {
+      if (String(r.id) !== targetId) return r;
+      const nextCat = String(data.reportCategory || r.reportCategory || 'Laporan Perjumpaan Mingguan');
+      const nextUnit = String(data.unit ?? r.unit);
+      const nextType = String(data.type ?? r.type);
+      updatedUnit = {
+        unit: nextUnit,
+        type: nextType,
+        isComp: nextCat === 'Laporan Pertandingan / Program',
+      };
+      return {
+        ...r,
+        reportCategory: nextCat,
+        type: nextType,
+        unit: nextUnit,
+        week: String(data.week ?? r.week),
+        date: String(data.date ?? r.date),
+        attendance: String(data.attendance ?? r.attendance ?? '-'),
+        participantCount: data.participantCount ? String(data.participantCount) : undefined,
+        achievement: data.achievement ? String(data.achievement) : undefined,
+        pikebm: String(data.pikebm ?? r.pikebm ?? '-'),
+        kbat: String(data.kbat ?? r.kbat ?? '-'),
+        title: String(data.title ?? r.title),
+        summary: String(data.summary ?? r.summary),
+        impact: String(data.impact ?? r.impact),
+        teacher: String(data.teacher ?? r.teacher),
+        customImages: imgUrls,
+      };
+    });
+    const nextUnits =
+      updatedUnit && !(updatedUnit as { isComp: boolean }).isComp
+        ? upsertUnitInList(prev.units, (updatedUnit as { unit: string }).unit, (updatedUnit as { type: string }).type)
+        : prev.units;
+    return { ...prev, reports: nextReports, units: nextUnits };
+  }
+
+  if (action === 'DELETE_REPORT') {
+    const targetId = String(data.id);
+    return {
+      ...prev,
+      reports: prev.reports.filter((r) => String(r.id) !== targetId),
+    };
   }
 
   if (action === 'VERIFY_REPORT') {

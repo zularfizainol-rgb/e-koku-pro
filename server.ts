@@ -537,7 +537,7 @@ async function startServer() {
       if (action === 'SUBMIT_REPORT') {
         const rep = data;
         const imgUrls: string[] = [];
-        for (let i = 0; i < 6; i++) {
+        for (let i = 0; i < 4; i++) {
           const rawImg = rep.customImages?.[i] || '';
           if (rawImg && rawImg.startsWith('data:')) {
             imgUrls.push(saveBase64Local(rawImg, `${rep.unit}_${rep.week}_Img${i + 1}_${rep.id}`));
@@ -575,6 +575,71 @@ async function startServer() {
           status: 'success',
           message: 'Laporan & gambar berjaya disimpan ke pangkalan data.',
           imageUrls: imgUrls,
+        });
+        return;
+      }
+
+      if (action === 'UPDATE_REPORT') {
+        const rep = data || {};
+        const idx = db.reports.findIndex((r) => String(r.id) === String(rep.id));
+        if (idx === -1) {
+          res.status(404).json({ status: 'error', message: 'Laporan yang hendak dikemas kini tidak ditemui.' });
+          return;
+        }
+        const existing = db.reports[idx];
+        const imgUrls: string[] = [];
+        for (let i = 0; i < 4; i++) {
+          const rawImg = rep.customImages?.[i] || '';
+          if (rawImg && rawImg.startsWith('data:')) {
+            imgUrls.push(saveBase64Local(rawImg, `${rep.unit || existing.unit}_${rep.week || existing.week}_Img${i + 1}_${existing.id}`));
+          } else {
+            imgUrls.push(rawImg || '');
+          }
+        }
+        const nextCategory = String(rep.reportCategory || existing.reportCategory || 'Laporan Perjumpaan Mingguan');
+        const updatedReport = {
+          ...existing,
+          reportCategory: nextCategory,
+          type: String(rep.type ?? existing.type),
+          unit: String(rep.unit ?? existing.unit),
+          week: String(rep.week ?? existing.week),
+          date: String(rep.date ?? existing.date),
+          attendance: String(rep.attendance ?? existing.attendance),
+          participantCount: rep.participantCount ? String(rep.participantCount) : undefined,
+          achievement: rep.achievement ? String(rep.achievement) : undefined,
+          pikebm: String(rep.pikebm ?? existing.pikebm),
+          kbat: String(rep.kbat ?? existing.kbat),
+          title: String(rep.title ?? existing.title),
+          summary: String(rep.summary ?? existing.summary),
+          impact: String(rep.impact ?? existing.impact),
+          teacher: String(rep.teacher ?? existing.teacher),
+          customImages: imgUrls,
+        };
+        db.reports[idx] = updatedReport;
+        if (nextCategory !== 'Laporan Pertandingan / Program') {
+          upsertUnitEntry(db, updatedReport.unit, updatedReport.type);
+        }
+        writeDb(db);
+        res.json({
+          status: 'success',
+          message: 'Laporan OPR berjaya dikemas kini.',
+          imageUrls: imgUrls,
+        });
+        return;
+      }
+
+      if (action === 'DELETE_REPORT') {
+        const targetId = String(data?.id);
+        const beforeCount = db.reports.length;
+        db.reports = db.reports.filter((r) => String(r.id) !== targetId);
+        if (db.reports.length === beforeCount) {
+          res.status(404).json({ status: 'error', message: 'Laporan tidak ditemui.' });
+          return;
+        }
+        writeDb(db);
+        res.json({
+          status: 'success',
+          message: 'Laporan OPR berjaya dipadam.',
         });
         return;
       }

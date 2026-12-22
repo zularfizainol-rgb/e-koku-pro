@@ -1,14 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   Clock,
+  Eye,
+  Pencil,
   Plus,
   Printer,
   Search,
-  Upload,
-  X,
+  Send,
   ShieldCheck,
+  Trash2,
+  Upload,
   Users,
+  X,
 } from 'lucide-react';
 import {
   AhliJawatan,
@@ -35,7 +41,7 @@ import {
   normalizeUnitKey,
 } from '../utils/unitCatalog';
 import { ImageWithFallback } from './ImageWithFallback';
-import { PrintReportHeader } from './PrintReportHeader';
+import { OprDocumentSheet } from './OprDocumentSheet';
 
 interface ReportsViewProps {
   reports: LaporanOPR[];
@@ -58,6 +64,47 @@ const UNIT_BESAR_LIST: KategoriUnit[] = [
   'Rumah Sukan',
 ];
 
+const ASSEMBLY_ALL_OPTION = 'Semua Unit (Perhimpunan Sekolah)';
+const MANUAL_UNIT_SENTINEL = '__MANUAL_UNIT__';
+const MAX_REPORT_IMAGES = 4;
+
+const normalizeReportCategory = (cat?: string): JenisLaporanOPR => {
+  if (cat === 'Laporan Perhimpunan Kokurikulum Bulanan') {
+    return 'Laporan Perhimpunan Bulanan Kokurikulum';
+  }
+  if (
+    cat === 'Laporan Perjumpaan Mingguan' ||
+    cat === 'Laporan Perhimpunan Bulanan Kokurikulum' ||
+    cat === 'Laporan Pertandingan / Program'
+  ) {
+    return cat;
+  }
+  return 'Laporan Perjumpaan Mingguan';
+};
+
+function parseStreamAttendance(attendanceStr?: string): {
+  h4: string;
+  j4: string;
+  h5: string;
+  j5: string;
+  h6: string;
+  j6: string;
+} {
+  const s = String(attendanceStr || '');
+  const pick = (label: string) => {
+    const m = s.match(new RegExp(`Thn\\s*${label}:\\s*(\\d+)\\s*/\\s*(\\d+)`, 'i'));
+    return m ? { h: m[1], j: m[2] } : { h: '', j: '' };
+  };
+  const t4 = pick('4');
+  const t5 = pick('5');
+  const t6 = pick('6');
+  return { h4: t4.h, j4: t4.j, h5: t5.h, j5: t5.j, h6: t6.h, j6: t6.j };
+}
+
+function emptyImageSlots(): string[] {
+  return Array.from({ length: MAX_REPORT_IMAGES }, () => '');
+}
+
 export const ReportsView: React.FC<ReportsViewProps> = ({
   reports,
   ahli,
@@ -75,6 +122,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [catFilter, setCatFilter] = useState('Semua');
   const [reportTypeFilter, setReportTypeFilter] = useState('Semua');
   const [statusFilter, setStatusFilter] = useState('Semua');
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
   // Verify state
   const [verifierName, setVerifierName] = useState(
@@ -82,7 +132,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
   const [verifying, setVerifying] = useState(false);
 
-  // New Report Form State — Jenis Laporan + Cascading Unit Besar -> Unit Kecil
+  // Delete confirmation modal state
+  const [reportToDelete, setReportToDelete] = useState<LaporanOPR | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Create / Edit Modal State
+  const [editingReport, setEditingReport] = useState<LaporanOPR | null>(null);
+  const [isPreviewStep, setIsPreviewStep] = useState(false);
+  const [manualUnitMode, setManualUnitMode] = useState(false);
+
   const [reportCategory, setReportCategory] = useState<JenisLaporanOPR>(
     'Laporan Perjumpaan Mingguan'
   );
@@ -109,49 +167,202 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [summary, setSummary] = useState('');
   const [impact, setImpact] = useState('');
   const [teacher, setTeacher] = useState('');
-  const [images, setImages] = useState<string[]>(['', '', '', '', '', '']);
+  const [images, setImages] = useState<string[]>(() => emptyImageSlots());
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const filteredSmallUnits = units.filter((u) => u.type === unitBesar);
+  const unitBeruniformUnits = useMemo(
+    () => units.filter((u) => u.type === 'Unit Beruniform'),
+    [units]
+  );
 
+  const filteredSmallUnits = useMemo(
+    () => units.filter((u) => u.type === unitBesar),
+    [units, unitBesar]
+  );
+
+  const isWeeklyReport = reportCategory === 'Laporan Perjumpaan Mingguan';
+  const isAssemblyReport = reportCategory === 'Laporan Perhimpunan Bulanan Kokurikulum';
+  const isCompetitionReport = reportCategory === 'Laporan Pertandingan / Program';
+
+  // Ensure default unit only fills in when creating a new report with empty unit and NOT manual entry
   useEffect(() => {
+    if (!showNewModal || editingReport || manualUnitMode || isCompetitionReport) return;
+    if (isAssemblyReport) {
+      if (!unit) setUnit(ASSEMBLY_ALL_OPTION);
+      return;
+    }
     if (
-      filteredSmallUnits.length > 0 &&
-      (!unit || !filteredSmallUnits.some((u) => normalizeUnitKey(u.name) === normalizeUnitKey(unit)))
+      !unit &&
+      filteredSmallUnits.length > 0
     ) {
       setUnit(filteredSmallUnits[0].name);
     }
-  }, [unit, filteredSmallUnits]);
+  }, [
+    showNewModal,
+    editingReport,
+    manualUnitMode,
+    isCompetitionReport,
+    isAssemblyReport,
+    unit,
+    filteredSmallUnits,
+  ]);
 
-  const periodOptions =
-    reportCategory === 'Laporan Perhimpunan Bulanan Kokurikulum'
-      ? BULAN_OPTIONS
-      : reportCategory === 'Laporan Pertandingan / Program'
-        ? PERINGKAT_PROGRAM_OPTIONS
-        : MINGGU_OPTIONS;
+  const periodOptions = isAssemblyReport
+    ? BULAN_OPTIONS
+    : isCompetitionReport
+      ? PERINGKAT_PROGRAM_OPTIONS
+      : MINGGU_OPTIONS;
+
+  function resetFormFields() {
+    setEditingReport(null);
+    setIsPreviewStep(false);
+    setManualUnitMode(false);
+    setReportCategory('Laporan Perjumpaan Mingguan');
+    setUnitBesar('Unit Beruniform');
+    setUnit(units.find((u) => u.type === 'Unit Beruniform')?.name || '');
+    setWeek('Minggu 1');
+    setDate(new Date().toISOString().slice(0, 10));
+    setHadirT4('');
+    setJumlahT4('');
+    setHadirT5('');
+    setJumlahT5('');
+    setHadirT6('');
+    setJumlahT6('');
+    setPikebm(PIKEBM_OPTIONS[0]);
+    setKbat(KBAT_OPTIONS[0]);
+    setTitle('');
+    setParticipantCount('');
+    setAchievement(PENCAPAIAN_OPTIONS[0]);
+    setSummary('');
+    setImpact('');
+    setTeacher('');
+    setImages(emptyImageSlots());
+    setFormError('');
+  }
+
+  function handleOpenNewReportModal() {
+    resetFormFields();
+    onSetShowNewModal(true);
+  }
+
+  function handleCloseFormModal() {
+    onSetShowNewModal(false);
+    setIsPreviewStep(false);
+    setEditingReport(null);
+    setFormError('');
+  }
+
+  function handleOpenEditReport(rep: LaporanOPR) {
+    const normalizedCat = normalizeReportCategory(rep.reportCategory);
+    const isRepComp = normalizedCat === 'Laporan Pertandingan / Program';
+    const isRepAssembly = normalizedCat === 'Laporan Perhimpunan Bulanan Kokurikulum';
+    const inferredUnitBesar: KategoriUnit = UNIT_BESAR_LIST.includes(rep.type as KategoriUnit)
+      ? (rep.type as KategoriUnit)
+      : findUnitKategori(rep.unit, units, rep.type);
+
+    const parsedAtt = parseStreamAttendance(rep.attendance);
+    const nextImgs = Array.from({ length: MAX_REPORT_IMAGES }, (_, i) => rep.customImages?.[i] || '');
+
+    setEditingReport(rep);
+    setIsPreviewStep(false);
+    setFormError('');
+    setReportCategory(normalizedCat);
+    setUnitBesar(inferredUnitBesar);
+    setUnit(isRepComp ? '' : rep.unit || (isRepAssembly ? ASSEMBLY_ALL_OPTION : ''));
+
+    // Check if existing assembly unit matches dropdown list or requires manual input
+    if (isRepAssembly) {
+      const inList =
+        rep.unit === ASSEMBLY_ALL_OPTION ||
+        units.some((u) => normalizeUnitKey(u.name) === normalizeUnitKey(rep.unit));
+      setManualUnitMode(!inList && Boolean(rep.unit));
+    } else {
+      setManualUnitMode(false);
+    }
+
+    setWeek(
+      rep.week ||
+        (isRepAssembly
+          ? BULAN_OPTIONS[new Date().getMonth()] || 'Bulan Januari'
+          : isRepComp
+            ? PERINGKAT_PROGRAM_OPTIONS[0]
+            : 'Minggu 1')
+    );
+    setDate(rep.date || new Date().toISOString().slice(0, 10));
+    setHadirT4(parsedAtt.h4);
+    setJumlahT4(parsedAtt.j4);
+    setHadirT5(parsedAtt.h5);
+    setJumlahT5(parsedAtt.j5);
+    setHadirT6(parsedAtt.h6);
+    setJumlahT6(parsedAtt.j6);
+    setPikebm(
+      rep.pikebm && rep.pikebm !== '-' && PIKEBM_OPTIONS.includes(rep.pikebm)
+        ? rep.pikebm
+        : PIKEBM_OPTIONS[0]
+    );
+    setKbat(
+      rep.kbat && rep.kbat !== '-' && KBAT_OPTIONS.includes(rep.kbat)
+        ? rep.kbat
+        : KBAT_OPTIONS[0]
+    );
+    setTitle(rep.title || '');
+    setParticipantCount(rep.participantCount || '');
+    setAchievement(
+      rep.achievement && PENCAPAIAN_OPTIONS.includes(rep.achievement)
+        ? rep.achievement
+        : PENCAPAIAN_OPTIONS[0]
+    );
+    setSummary(rep.summary || '');
+    setImpact(rep.impact || '');
+    setTeacher(rep.teacher || '');
+    setImages(nextImgs);
+
+    onSelectReport(null);
+    onSetShowNewModal(true);
+  }
 
   function handleChangeReportCategory(nextCategory: JenisLaporanOPR) {
     setReportCategory(nextCategory);
+    setManualUnitMode(false);
+    setFormError('');
     if (nextCategory === 'Laporan Perhimpunan Bulanan Kokurikulum') {
+      setUnitBesar('Unit Beruniform');
+      setUnit(ASSEMBLY_ALL_OPTION);
       setWeek(BULAN_OPTIONS[new Date().getMonth()] || 'Bulan Januari');
     } else if (nextCategory === 'Laporan Pertandingan / Program') {
       setWeek(PERINGKAT_PROGRAM_OPTIONS[0]);
     } else {
       setWeek('Minggu 1');
+      if (unit === ASSEMBLY_ALL_OPTION) {
+        const firstUnit = units.find((u) => u.type === unitBesar);
+        setUnit(firstUnit?.name || '');
+      }
     }
   }
 
   function handleChangeUnitBesar(nextCat: KategoriUnit) {
     setUnitBesar(nextCat);
-    const firstUnit = units.find((u) => u.type === nextCat);
-    setUnit(firstUnit?.name || '');
+    setManualUnitMode(false);
+    if (isAssemblyReport) {
+      setUnit(ASSEMBLY_ALL_OPTION);
+    } else {
+      const firstUnit = units.find((u) => u.type === nextCat);
+      setUnit(firstUnit?.name || '');
+    }
   }
 
-  const normalizeReportCategory = (cat?: string) =>
-    cat === 'Laporan Perhimpunan Kokurikulum Bulanan'
-      ? 'Laporan Perhimpunan Bulanan Kokurikulum'
-      : cat || 'Laporan Perjumpaan Mingguan';
+  function handleAssemblyUnitSelect(value: string) {
+    if (value === MANUAL_UNIT_SENTINEL) {
+      setManualUnitMode(true);
+      setUnit('');
+    } else {
+      setManualUnitMode(false);
+      setUnit(value);
+      const matched = units.find((u) => normalizeUnitKey(u.name) === normalizeUnitKey(value));
+      if (matched) setUnitBesar(matched.type);
+    }
+  }
 
   const filteredReports = reports.filter((r) => {
     const matchCat =
@@ -221,7 +432,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const totalHadir = h4 + h5 + h6;
     const totalJumlah = j4 + j5 + j6;
 
-    if (totalJumlah === 0 && totalHadir === 0) return 'Direkodkan';
+    if (totalJumlah === 0 && totalHadir === 0) {
+      return editingReport?.attendance && editingReport.attendance !== '-'
+        ? editingReport.attendance
+        : 'Direkodkan';
+    }
 
     const parts: string[] = [];
     if (j4 > 0 || h4 > 0) parts.push(`Thn 4: ${h4}/${j4}`);
@@ -253,74 +468,128 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
   }
 
-  const isWeeklyReport = reportCategory === 'Laporan Perjumpaan Mingguan';
-  const isAssemblyReport = reportCategory === 'Laporan Perhimpunan Bulanan Kokurikulum';
-  const isCompetitionReport = reportCategory === 'Laporan Pertandingan / Program';
-
-  async function handleSubmitNewReport(e: React.FormEvent) {
-    e.preventDefault();
+  function validateReportForm(): string | null {
     if (isCompetitionReport) {
       if (!title.trim() || !participantCount.trim() || !summary.trim() || !teacher.trim()) {
-        setFormError(
-          'Sila lengkapkan Nama Pertandingan/Program, Bilangan Murid, Laporan Pertandingan dan Nama Guru Pengiring.'
-        );
-        return;
+        return 'Sila lengkapkan Nama Pertandingan/Program, Bilangan Murid, Laporan Pertandingan dan Nama Guru Pengiring.';
       }
-    } else if (!unit.trim() || (isWeeklyReport && !title.trim()) || !summary.trim() || !teacher.trim()) {
-      setFormError(
-        isWeeklyReport
-          ? 'Sila lengkapkan nama unit, tajuk aktiviti, ringkasan pelaksanaan aktiviti dan nama guru penasihat.'
-          : 'Sila lengkapkan nama unit, ringkasan pelaksanaan aktiviti dan nama guru bertugas.'
-      );
+      return null;
+    }
+    if (!unit.trim() || (isWeeklyReport && !title.trim()) || !summary.trim() || !teacher.trim()) {
+      return isWeeklyReport
+        ? 'Sila lengkapkan nama unit, tajuk aktiviti, ringkasan pelaksanaan aktiviti dan nama guru penasihat.'
+        : 'Sila pilih atau taip subunit bertugas, isi ringkasan pelaksanaan aktiviti dan nama guru bertugas.';
+    }
+    return null;
+  }
+
+  function buildDraftReport(): LaporanOPR {
+    const cleanUnit = unit.trim();
+    const resolvedTitle =
+      isWeeklyReport || isCompetitionReport
+        ? title.trim()
+        : `${reportCategory} — ${cleanUnit} (${week})`;
+
+    return {
+      id: editingReport ? editingReport.id : Date.now(),
+      reportCategory,
+      type: isCompetitionReport ? 'Pertandingan / Program' : unitBesar,
+      unit: isCompetitionReport ? `Peringkat ${week}` : cleanUnit,
+      week,
+      date,
+      attendance: isWeeklyReport ? buildFormattedAttendance() : '-',
+      participantCount: isCompetitionReport ? participantCount.trim() : undefined,
+      achievement: isCompetitionReport ? achievement : undefined,
+      pikebm: isWeeklyReport ? pikebm : '-',
+      kbat: isWeeklyReport ? kbat : '-',
+      title: resolvedTitle,
+      summary: summary.trim(),
+      impact: impact.trim() || 'Objektif pelaksanaan aktiviti tercapai dengan jayanya.',
+      teacher: teacher.trim(),
+      status: editingReport ? editingReport.status : 'Menunggu Pengesahan',
+      verifiedBy: editingReport ? editingReport.verifiedBy : '',
+      verifiedDate: editingReport ? editingReport.verifiedDate : '',
+      customImages: Array.from({ length: MAX_REPORT_IMAGES }, (_, i) => images[i] || ''),
+    };
+  }
+
+  function handleOpenPreview() {
+    const err = validateReportForm();
+    if (err) {
+      setFormError(err);
+      return;
+    }
+    setFormError('');
+    setIsPreviewStep(true);
+  }
+
+  async function handleSaveReport(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const err = validateReportForm();
+    if (err) {
+      setFormError(err);
+      setIsPreviewStep(false);
       return;
     }
 
     setFormError('');
     setSubmitting(true);
+    setBanner(null);
     try {
-      const cleanUnit = unit.trim();
-      const resolvedTitle =
-        isWeeklyReport || isCompetitionReport
-          ? title.trim()
-          : `${reportCategory} — ${cleanUnit} (${week})`;
-
-      await postEkokuAction('SUBMIT_REPORT', {
-        id: Date.now(),
-        reportCategory,
-        type: isCompetitionReport ? 'Pertandingan / Program' : unitBesar,
-        unit: isCompetitionReport ? `Peringkat ${week}` : cleanUnit,
-        week,
-        date,
-        attendance: isWeeklyReport ? buildFormattedAttendance() : '-',
-        participantCount: isCompetitionReport ? participantCount.trim() : undefined,
-        achievement: isCompetitionReport ? achievement : undefined,
-        pikebm: isWeeklyReport ? pikebm : '-',
-        kbat: isWeeklyReport ? kbat : '-',
-        title: resolvedTitle,
-        summary: summary.trim(),
-        impact: impact.trim() || 'Objektif pelaksanaan aktiviti tercapai dengan jayanya.',
-        teacher: teacher.trim(),
-        status: 'Menunggu Pengesahan',
-        customImages: images,
-      });
+      const payload = buildDraftReport();
+      if (editingReport) {
+        await postEkokuAction('UPDATE_REPORT', payload);
+        setBanner({
+          type: 'success',
+          text: `Laporan "${payload.title}" berjaya dikemas kini.`,
+        });
+      } else {
+        await postEkokuAction('SUBMIT_REPORT', payload);
+        setBanner({
+          type: 'success',
+          text: `Laporan "${payload.title}" berjaya dihantar ke arkib.`,
+        });
+      }
       await onRefresh();
-      onSetShowNewModal(false);
-      setTitle('');
-      setParticipantCount('');
-      setAchievement(PENCAPAIAN_OPTIONS[0]);
-      setSummary('');
-      setImpact('');
-      setHadirT4('');
-      setJumlahT4('');
-      setHadirT5('');
-      setJumlahT5('');
-      setHadirT6('');
-      setJumlahT6('');
-      setImages(['', '', '', '', '', '']);
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Gagal menghantar laporan OPR.');
+      handleCloseFormModal();
+      resetFormFields();
+    } catch (errObj) {
+      setFormError(
+        errObj instanceof Error
+          ? errObj.message
+          : editingReport
+            ? 'Gagal mengemas kini laporan OPR.'
+            : 'Gagal menghantar laporan OPR.'
+      );
+      setIsPreviewStep(false);
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleConfirmDeleteReport() {
+    if (!reportToDelete) return;
+    setDeleting(true);
+    setBanner(null);
+    try {
+      await postEkokuAction('DELETE_REPORT', { id: reportToDelete.id });
+      await onRefresh();
+      if (selectedReport?.id === reportToDelete.id) {
+        onSelectReport(null);
+      }
+      setBanner({
+        type: 'success',
+        text: `Laporan "${reportToDelete.title}" telah dipadam.`,
+      });
+      setReportToDelete(null);
+    } catch (errObj) {
+      setBanner({
+        type: 'error',
+        text: errObj instanceof Error ? errObj.message : 'Gagal memadam laporan OPR.',
+      });
+      setReportToDelete(null);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -341,10 +610,32 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         verifiedBy: verifierName.trim(),
         verifiedDate: today,
       });
+      setBanner({
+        type: 'success',
+        text: `Laporan "${report.title}" berjaya disahkan secara digital.`,
+      });
     } finally {
       setVerifying(false);
     }
   }
+
+  // Compute dropdown value for Assembly reports
+  const assemblySelectValue = useMemo(() => {
+    if (manualUnitMode) return MANUAL_UNIT_SENTINEL;
+    if (!unit) return ASSEMBLY_ALL_OPTION;
+    if (unit === ASSEMBLY_ALL_OPTION) return ASSEMBLY_ALL_OPTION;
+    const matchInCatalog = units.find(
+      (u) => normalizeUnitKey(u.name) === normalizeUnitKey(unit)
+    );
+    return matchInCatalog ? matchInCatalog.name : MANUAL_UNIT_SENTINEL;
+  }, [manualUnitMode, unit, units]);
+
+  const otherUnitsForAssembly = useMemo(
+    () => units.filter((u) => u.type !== 'Unit Beruniform'),
+    [units]
+  );
+
+  const previewReport = isPreviewStep ? buildDraftReport() : null;
 
   return (
     <div className="space-y-6">
@@ -355,21 +646,46 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             Arkib & Pengesahan Laporan OPR
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            One Page Report mingguan mengikut unit besar dan unit kecil, kehadiran aliran Tahun 4/5/6 serta 6 gambar evidens.
+            One Page Report mingguan, perhimpunan bulanan & pertandingan lengkap dengan pratonton sebelum hantar, suntingan, dan 4 gambar evidens.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => {
-            setFormError('');
-            onSetShowNewModal(true);
-          }}
+          onClick={handleOpenNewReportModal}
           className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           <span>Hantar Laporan OPR</span>
         </button>
       </div>
+
+      {/* Feedback Banner */}
+      {banner && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 no-print ${
+            banner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {banner.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            )}
+            <span>{banner.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer"
+            aria-label="Tutup pemberitahuan"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
@@ -449,8 +765,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 no-print">
           {filteredReports.map((rep) => {
-            const coverImg = rep.customImages?.find((img) => Boolean(img));
-            const imgCount = (rep.customImages || []).filter(Boolean).length;
+            const visibleImgs = (rep.customImages || []).slice(0, MAX_REPORT_IMAGES);
+            const coverImg = visibleImgs.find((img) => Boolean(img));
+            const imgCount = visibleImgs.filter(Boolean).length;
             const isVerified = rep.status === 'Disahkan';
             const isWeeklyCard =
               !rep.reportCategory ||
@@ -460,15 +777,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             return (
               <article
                 key={rep.id}
-                className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col hover:border-slate-300 transition-colors"
+                className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col hover:border-slate-300 hover:shadow-sm transition-all"
               >
-                <div className="aspect-[4/3] w-full overflow-hidden border-b border-slate-200 bg-slate-100">
+                <div className="aspect-[16/10] w-full overflow-hidden border-b border-slate-200 bg-slate-100 relative">
                   <ImageWithFallback
                     src={coverImg}
                     alt={rep.title}
                     fallbackLabel={isCompCard ? rep.title : rep.unit}
                     className="w-full h-full object-cover"
                   />
+                  <span className="absolute top-2.5 right-2.5 px-2 py-0.5 text-[10px] font-semibold font-mono-tabular bg-slate-900/75 text-white rounded">
+                    {imgCount} / 4 gambar
+                  </span>
                 </div>
 
                 <div className="p-5 flex-1 flex flex-col justify-between gap-4">
@@ -530,28 +850,47 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       ) : (
                         <span className="truncate">{rep.teacher}</span>
                       )}
-                      <span className="font-mono-tabular shrink-0">
-                        {imgCount} gambar
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
                       {isVerified ? (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 shrink-0">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Disahkan</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
-                          <Clock className="w-4 h-4 text-amber-600" />
-                          <span>Menunggu Pengesahan</span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 shrink-0">
+                          <Clock className="w-3.5 h-3.5 text-amber-600" />
+                          <span>Menunggu</span>
                         </span>
                       )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditReport(rep)}
+                          title="Edit Laporan"
+                          aria-label={`Edit laporan ${rep.title}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#0F3D5E] bg-slate-50 hover:bg-sky-50 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReportToDelete(rep)}
+                          title="Padam Laporan"
+                          aria-label={`Padam laporan ${rep.title}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-slate-50 hover:bg-rose-50 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Padam</span>
+                        </button>
+                      </div>
 
                       <button
                         type="button"
                         onClick={() => onSelectReport(rep)}
-                        className="px-3 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-slate-100 hover:bg-slate-200/70 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-[#0F3D5E] hover:bg-[#0B2E47] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         {role === 'GPK / SU Koku' && !isVerified
                           ? 'Semak & Sahkan'
@@ -568,18 +907,34 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
       {/* Modal Paparan & Pengesahan OPR Lengkap */}
       {selectedReport && (
-        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-start justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-4xl my-6 overflow-hidden shadow-2xl print-only-sheet">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-start justify-center p-4 overflow-y-auto print:static print:p-0 print:bg-white">
+          <div className="w-full max-w-4xl my-4 sm:my-6 space-y-3 print-only-sheet print:my-0">
             {/* Modal Toolbar (Hidden when printing) */}
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 bg-slate-50 no-print">
-              <div className="text-xs font-medium text-slate-600 font-mono-tabular">
-                ID Laporan: #{selectedReport.id} · {selectedReport.type}
+            <div className="px-5 py-3 bg-white border border-slate-200 rounded-xl shadow-lg flex flex-wrap items-center justify-between gap-3 no-print">
+              <div className="text-xs font-semibold text-slate-600 font-mono-tabular">
+                Rujukan: #OPR-{selectedReport.id} · {selectedReport.type}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleOpenEditReport(selectedReport)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-slate-200 rounded-lg hover:bg-sky-50 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportToDelete(selectedReport)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-700 bg-white border border-slate-200 rounded-lg hover:bg-rose-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Padam</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>Cetak OPR (A4)</span>
@@ -587,7 +942,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectReport(null)}
-                  className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-200/60 cursor-pointer"
+                  className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-100 cursor-pointer"
                   aria-label="Tutup paparan OPR"
                 >
                   <X className="w-4 h-4" />
@@ -595,335 +950,373 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
             </div>
 
-            {/* Printable OPR Sheet */}
-            <div className="p-6 sm:p-8 space-y-6">
-              {/* Official School & TS25 Letterhead (Left & Right Logos) */}
-              <PrintReportHeader
-                schoolProfile={schoolProfile}
-                title="UNIT KOKURIKULUM · ONE PAGE REPORT (OPR)"
-                visibleOnScreen
-                className="mb-0 pb-4 border-b border-slate-200 print:border-b-2 print:border-slate-800"
-              />
-
-              {(() => {
-                const selectedIsWeekly =
-                  !selectedReport.reportCategory ||
-                  selectedReport.reportCategory === 'Laporan Perjumpaan Mingguan';
-                const selectedIsComp =
-                  selectedReport.reportCategory === 'Laporan Pertandingan / Program';
-                return (
-                  <>
-                    <div className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-semibold text-slate-500 uppercase">
-                          {selectedIsWeekly
-                            ? 'ONE PAGE REPORT (OPR) KOKURIKULUM 2026'
-                            : selectedIsComp
-                              ? 'LAPORAN PERTANDINGAN / PROGRAM KOKURIKULUM 2026'
-                              : 'ONE PAGE REPORT (OPR) KHAS KOKURIKULUM 2026'}
-                        </p>
-                        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
-                          {selectedIsWeekly || selectedIsComp
-                            ? selectedReport.title
-                            : normalizeReportCategory(selectedReport.reportCategory)}
-                        </h2>
-                      </div>
-                      <div className="text-left sm:text-right text-xs text-slate-600 font-mono-tabular shrink-0">
-                        <p className="font-semibold text-slate-900">
-                          {selectedIsComp
-                            ? `Peringkat ${selectedReport.week}`
-                            : selectedReport.unit}
-                        </p>
-                        <p>
-                          {selectedIsComp
-                            ? selectedReport.date
-                            : `${selectedReport.week} · ${selectedReport.date}`}
-                        </p>
-                      </div>
-                    </div>
-
-                    {selectedIsWeekly ? (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 py-3 px-4 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                        <div>
-                          <span className="text-slate-500 block">Unit Besar</span>
-                          <span className="font-semibold text-slate-900">
-                            {selectedReport.type}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Kehadiran Murid</span>
-                          <span className="font-semibold text-slate-900 font-mono-tabular">
-                            {selectedReport.attendance}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Sisipan PIKeBM</span>
-                          <span className="font-semibold text-slate-900">
-                            {selectedReport.pikebm}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Elemen KBAT</span>
-                          <span className="font-semibold text-slate-900">
-                            {selectedReport.kbat}
-                          </span>
-                        </div>
-                      </div>
-                    ) : selectedIsComp ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-3 px-4 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                        <div>
-                          <span className="text-slate-500 block">Peringkat</span>
-                          <span className="font-semibold text-slate-900">
-                            {selectedReport.week}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Bilangan Murid</span>
-                          <span className="font-semibold text-slate-900 font-mono-tabular">
-                            {selectedReport.participantCount || '-'} Murid
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Pencapaian</span>
-                          <span className="font-semibold text-emerald-700">
-                            {selectedReport.achievement || '-'}
-                          </span>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-3 px-4 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                        <div>
-                          <span className="text-slate-500 block">Unit Besar</span>
-                          <span className="font-semibold text-slate-900">
-                            {selectedReport.type}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Unit / Pasukan</span>
-                          <span className="font-semibold text-slate-900">
-                            {selectedReport.unit}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block">Bulan Perhimpunan</span>
-                          <span className="font-semibold text-slate-900">
-                            {selectedReport.week}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="space-y-5">
-                      <div>
-                        <h3 className="text-xs font-semibold text-slate-500 mb-1.5">
-                          {selectedIsComp
-                            ? 'Laporan Pertandingan / Program'
-                            : 'Ringkasan Pelaksanaan Aktiviti'}
-                        </h3>
-                        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-                          {selectedReport.summary}
-                        </p>
-                      </div>
-                      <div>
-                        <h3 className="text-xs font-semibold text-slate-500 mb-1.5">
-                          {selectedIsComp
-                            ? 'Impak (Keberhasilan, Refleksi Pencapaian Murid & Penambahbaikan)'
-                            : 'Impak & Pencapaian Murid'}
-                        </h3>
-                        <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-                          {selectedReport.impact}
-                        </p>
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-
-              <div>
-                <h3 className="text-xs font-semibold text-slate-500 mb-3">
-                  Dokumentasi Bergambar (Maksimum 6 Keping)
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {Array.from({ length: 6 }, (_, i) => {
-                    const img = selectedReport.customImages?.[i] || '';
-                    return (
-                      <div
-                        key={i}
-                        className="aspect-[4/3] rounded-lg overflow-hidden border border-slate-200 bg-slate-50"
+            {/* Professional Printable A4 OPR Document Sheet */}
+            <OprDocumentSheet
+              report={selectedReport}
+              schoolProfile={schoolProfile}
+              verifierSlot={
+                <div className="p-2.5 bg-amber-50/70 border border-amber-200 rounded-md space-y-2">
+                  <p className="text-[11px] font-semibold text-amber-800">
+                    Status: Menunggu Pengesahan
+                  </p>
+                  {role === 'GPK / SU Koku' ? (
+                    <div className="space-y-2 no-print">
+                      <input
+                        type="text"
+                        value={verifierName}
+                        onChange={(e) => setVerifierName(e.target.value)}
+                        placeholder="Nama & Jawatan Pengesah"
+                        className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md"
+                      />
+                      <button
+                        type="button"
+                        disabled={verifying}
+                        onClick={() => handleVerifyReport(selectedReport)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md disabled:opacity-50 cursor-pointer"
                       >
-                        <ImageWithFallback
-                          src={img}
-                          alt={`Evidens ${i + 1} - ${selectedReport.title}`}
-                          fallbackLabel={`Slot Gambar ${i + 1}`}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="pt-5 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-6">
-                <div>
-                  <p className="text-xs text-slate-500 mb-1">
-                    {selectedReport.reportCategory === 'Laporan Pertandingan / Program'
-                      ? 'Disediakan oleh Guru Pengiring:'
-                      : normalizeReportCategory(selectedReport.reportCategory) ===
-                          'Laporan Perhimpunan Bulanan Kokurikulum'
-                        ? 'Disediakan oleh Guru Bertugas:'
-                        : 'Disediakan oleh Guru Penasihat:'}
-                  </p>
-                  <p className="text-sm font-semibold text-slate-900">
-                    {selectedReport.teacher}
-                  </p>
-                  <p className="text-xs text-slate-500 font-mono-tabular mt-0.5">
-                    Tarikh: {selectedReport.date}
-                  </p>
-                </div>
-
-                <div>
-                  <p className="text-xs text-slate-500 mb-1">
-                    Pengesahan Pentadbir (GPK / SU Koku):
-                  </p>
-                  {selectedReport.status === 'Disahkan' ? (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
-                        <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                        <span>Disahkan Secara Digital</span>
-                      </div>
-                      <p className="text-sm font-semibold text-slate-900 mt-1">
-                        {selectedReport.verifiedBy}
-                      </p>
-                      <p className="text-xs text-slate-600 font-mono-tabular">
-                        Tarikh Sah: {selectedReport.verifiedDate}
-                      </p>
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {verifying ? 'Mengesahkan...' : 'Sahkan Laporan Ini'}
+                        </span>
+                      </button>
                     </div>
                   ) : (
-                    <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-lg space-y-2.5">
-                      <p className="text-xs font-medium text-amber-800">
-                        Status: Menunggu Pengesahan
-                      </p>
-                      {role === 'GPK / SU Koku' ? (
-                        <div className="space-y-2 no-print">
-                          <input
-                            type="text"
-                            value={verifierName}
-                            onChange={(e) => setVerifierName(e.target.value)}
-                            placeholder="Nama & Jawatan Pengesah"
-                            className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-md"
-                          />
-                          <button
-                            type="button"
-                            disabled={verifying}
-                            onClick={() => handleVerifyReport(selectedReport)}
-                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md disabled:opacity-50 cursor-pointer"
-                          >
-                            <ShieldCheck className="w-4 h-4" />
-                            <span>
-                              {verifying ? 'Mengesahkan...' : 'Sahkan Laporan Ini'}
-                            </span>
-                          </button>
-                        </div>
-                      ) : (
-                        <p className="text-xs text-slate-600 no-print">
-                          Tukar mod peranan kepada{' '}
-                          <span className="font-semibold">GPK / SU Koku</span> di bar sisi
-                          untuk mengesahkan laporan ini.
-                        </p>
-                      )}
-                    </div>
+                    <p className="text-[11px] text-slate-600 no-print">
+                      Tukar peranan kepada <span className="font-semibold">GPK / SU Koku</span>{' '}
+                      untuk pengesahan digital.
+                    </p>
                   )}
                 </div>
-              </div>
-            </div>
+              }
+            />
           </div>
         </div>
       )}
 
-      {/* Modal Hantar Laporan OPR Baharu */}
+      {/* Modal Hantar / Edit Laporan OPR (dengan Langkah Pratonton) */}
       {showNewModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-[1px] flex items-start justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-start justify-center p-4 overflow-y-auto">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-4xl my-6 overflow-hidden shadow-2xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <div>
                 <h2 className="text-base font-bold text-slate-900">
-                  Hantar Laporan OPR Baharu
+                  {isPreviewStep
+                    ? editingReport
+                      ? 'Pratonton Sebelum Simpan Kemas Kini'
+                      : 'Pratonton Laporan OPR Sebelum Hantar'
+                    : editingReport
+                      ? `Edit Laporan OPR (#OPR-${editingReport.id})`
+                      : 'Hantar Laporan OPR Baharu'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {isWeeklyReport
-                    ? 'Pilih Unit Besar dahulu kemudian Unit Kecil, rekod kehadiran 3 aliran (Tahun 4/5/6) dan huraikan aktiviti serta impak.'
-                    : isCompetitionReport
-                      ? 'Isi butiran pertandingan atau program, peringkat, bilangan murid, pencapaian, laporan serta impak.'
-                      : 'Pilih unit terlibat serta bulan perhimpunan dan huraikan laporan aktiviti serta impak.'}
+                  {isPreviewStep
+                    ? 'Semak susunan rasmi laporan A4 di bawah. Jika ada kesilapan, tekan Kembali Edit.'
+                    : isWeeklyReport
+                      ? 'Pilih Unit Besar & Unit Kecil, rekod kehadiran 3 aliran (Tahun 4/5/6), isi aktiviti serta sehingga 4 gambar evidens.'
+                      : isCompetitionReport
+                        ? 'Isi butiran pertandingan/program, peringkat, bilangan murid, pencapaian, laporan serta sehingga 4 gambar evidens.'
+                        : 'Pilih subunit Unit Beruniform (atau unit lain) yang bertugas, bulan perhimpunan, isi laporan serta sehingga 4 gambar evidens.'}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => onSetShowNewModal(false)}
-                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer"
+                onClick={handleCloseFormModal}
+                className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg hover:bg-slate-200/60 cursor-pointer"
                 aria-label="Tutup borang"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitNewReport} className="p-6 space-y-5">
-              {formError && (
-                <div className="p-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg">
-                  {formError}
-                </div>
-              )}
+            {isPreviewStep && previewReport ? (
+              <div className="p-5 sm:p-6 bg-slate-100/70 space-y-4">
+                <OprDocumentSheet
+                  report={previewReport}
+                  schoolProfile={schoolProfile}
+                  isPreview
+                />
 
-              {/* Jenis Laporan Dropdown */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-800 mb-1">
-                  Jenis Laporan OPR
-                </label>
-                <select
-                  value={reportCategory}
-                  onChange={(e) =>
-                    handleChangeReportCategory(e.target.value as JenisLaporanOPR)
-                  }
-                  className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
-                >
-                  {REPORT_CATEGORY_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setIsPreviewStep(false)}
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                    <span>Kembali Edit</span>
+                  </button>
 
-              {isCompetitionReport ? (
-                /* Borang Khusus Laporan Pertandingan / Program (Tiada Unit Kokurikulum / Unit Kecil) */
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Nama Pertandingan / Program
-                    </label>
-                    <input
-                      type="text"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="cth: Kejohanan Bola Sepak MSSD / Karnival STEM Peringkat Daerah"
-                      required
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                    />
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleCloseFormModal}
+                      disabled={submitting}
+                      className="px-4 py-2 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveReport()}
+                      disabled={submitting}
+                      className="inline-flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>
+                        {submitting
+                          ? editingReport
+                            ? 'Menyimpan...'
+                            : 'Menghantar...'
+                          : editingReport
+                            ? 'Sahkan & Simpan Kemas Kini'
+                            : 'Sahkan & Hantar Laporan'}
+                      </span>
+                    </button>
                   </div>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleSaveReport} className="p-6 space-y-5">
+                {formError && (
+                  <div className="p-3 text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
 
+                {editingReport && editingReport.status === 'Disahkan' && (
+                  <div className="p-3 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    Nota: Laporan ini telah disahkan oleh <strong>{editingReport.verifiedBy}</strong>. Suntingan akan mengekalkan status pengesahan sedia ada.
+                  </div>
+                )}
+
+                {/* Jenis Laporan Dropdown */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1">
+                    Jenis Laporan OPR
+                  </label>
+                  <select
+                    value={reportCategory}
+                    onChange={(e) =>
+                      handleChangeReportCategory(e.target.value as JenisLaporanOPR)
+                    }
+                    className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
+                  >
+                    {REPORT_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {isCompetitionReport ? (
+                  <div className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Nama Pertandingan / Program
+                      </label>
+                      <input
+                        type="text"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="cth: Kejohanan Bola Sepak MSSD / Karnival STEM Peringkat Daerah"
+                        required
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Peringkat
+                        </label>
+                        <select
+                          value={week}
+                          onChange={(e) => setWeek(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        >
+                          {PERINGKAT_PROGRAM_OPTIONS.map((p) => (
+                            <option key={p} value={p}>
+                              {p}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Tarikh Pertandingan / Program
+                        </label>
+                        <input
+                          type="date"
+                          value={date}
+                          onChange={(e) => setDate(e.target.value)}
+                          required
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Bilangan Murid
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={participantCount}
+                          onChange={(e) => setParticipantCount(e.target.value)}
+                          placeholder="cth: 15"
+                          required
+                          className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Pencapaian
+                        </label>
+                        <select
+                          value={achievement}
+                          onChange={(e) => setAchievement(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        >
+                          {PENCAPAIAN_OPTIONS.map((p) => (
+                            <option key={p} value={p}>
+                              {p}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                ) : isAssemblyReport ? (
+                  /* Laporan Perhimpunan Bulanan: Semua Pilihan Subunit Unit Beruniform */
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          1. Unit Besar
+                        </label>
+                        <select
+                          value={unitBesar}
+                          onChange={(e) => handleChangeUnitBesar(e.target.value as KategoriUnit)}
+                          className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
+                        >
+                          {UNIT_BESAR_LIST.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          2. Subunit Unit Beruniform / Bertugas
+                        </label>
+                        <select
+                          value={assemblySelectValue}
+                          onChange={(e) => handleAssemblyUnitSelect(e.target.value)}
+                          required
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        >
+                          <option value={ASSEMBLY_ALL_OPTION}>
+                            {ASSEMBLY_ALL_OPTION}
+                          </option>
+                          {unitBeruniformUnits.length > 0 && (
+                            <optgroup label="Semua Subunit Unit Beruniform">
+                              {unitBeruniformUnits.map((u) => (
+                                <option key={`ub-${u.name}`} value={u.name}>
+                                  {u.name}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          {otherUnitsForAssembly.length > 0 && (
+                            <optgroup label="Unit Kokurikulum Lain">
+                              {otherUnitsForAssembly.map((u) => (
+                                <option key={`oth-${u.name}`} value={u.name}>
+                                  {u.name} ({u.type})
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          <option value={MANUAL_UNIT_SENTINEL}>
+                            Lain-lain (Taip Nama Unit Manual)
+                          </option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Bulan Perhimpunan
+                        </label>
+                        <select
+                          value={week}
+                          onChange={(e) => setWeek(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        >
+                          {BULAN_OPTIONS.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Tarikh Pelaksanaan
+                        </label>
+                        <input
+                          type="date"
+                          value={date}
+                          onChange={(e) => setDate(e.target.value)}
+                          required
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
+                        />
+                      </div>
+                    </div>
+
+                    {manualUnitMode && (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Taip Nama Subunit Unit Beruniform / Pasukan Bertugas
+                        </label>
+                        <input
+                          type="text"
+                          value={unit}
+                          onChange={(e) => setUnit(e.target.value)}
+                          placeholder="cth: Pengakap, TKRS, BSMM, Puteri Islam..."
+                          required
+                          className="w-full px-3 py-2 text-sm border border-[#0F3D5E]/40 rounded-lg bg-white"
+                        />
+                      </div>
+                    )}
+
+                    {unitBeruniformUnits.length === 0 && !manualUnitMode && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                        Belum ada subunit Unit Beruniform didaftarkan dalam sistem. Pilih <strong>Lain-lain (Taip Nama Unit Manual)</strong> di atas atau daftarkan unit di menu <strong>Tetapan &amp; GAS</strong>.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  /* Laporan Perjumpaan Mingguan */
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Peringkat
+                        1. Unit Besar Kokurikulum
                       </label>
                       <select
-                        value={week}
-                        onChange={(e) => setWeek(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        value={unitBesar}
+                        onChange={(e) => handleChangeUnitBesar(e.target.value as KategoriUnit)}
+                        className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
                       >
-                        {PERINGKAT_PROGRAM_OPTIONS.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
+                        {UNIT_BESAR_LIST.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
                           </option>
                         ))}
                       </select>
@@ -931,7 +1324,44 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Tarikh Pertandingan / Program
+                        2. Unit Kecil ({unitBesar})
+                      </label>
+                      <input
+                        type="text"
+                        list="opr-sub-unit-list"
+                        value={unit}
+                        onChange={(e) => setUnit(e.target.value)}
+                        placeholder="Pilih atau taip nama unit..."
+                        required
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      />
+                      <datalist id="opr-sub-unit-list">
+                        {filteredSmallUnits.map((u) => (
+                          <option key={u.name} value={u.name} />
+                        ))}
+                      </datalist>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Minggu Perjumpaan
+                      </label>
+                      <select
+                        value={week}
+                        onChange={(e) => setWeek(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      >
+                        {periodOptions.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Tarikh Pelaksanaan
                       </label>
                       <input
                         type="date"
@@ -941,412 +1371,382 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
                       />
                     </div>
+                  </div>
+                )}
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Bilangan Murid
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        value={participantCount}
-                        onChange={(e) => setParticipantCount(e.target.value)}
-                        placeholder="cth: 15"
-                        required
-                        className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-lg"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Pencapaian
-                      </label>
-                      <select
-                        value={achievement}
-                        onChange={(e) => setAchievement(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                {/* Kehadiran 3 Aliran (Hanya untuk Laporan Perjumpaan Mingguan) */}
+                {isWeeklyReport && (
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-slate-800">
+                          Kehadiran Murid Mengikut Aliran (Tahun 4, Tahun 5 & Tahun 6)
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Masukkan bilangan hadir dan jumlah ahli bagi setiap aliran atau tarik terus daripada rekod kehadiran.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={pullAttendanceFromLog}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-100 self-start sm:self-auto cursor-pointer"
                       >
-                        {PENCAPAIAN_OPTIONS.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
-                        ))}
-                      </select>
+                        <Users className="w-3.5 h-3.5" />
+                        <span>Tarik Rekod Kehadiran Unit</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="bg-white border border-slate-200 rounded-lg p-3">
+                        <span className="block text-xs font-semibold text-slate-800 mb-2">
+                          Tahun 4
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={hadirT4}
+                            onChange={(e) => setHadirT4(e.target.value)}
+                            placeholder="Hadir"
+                            className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
+                          />
+                          <span className="text-slate-400 text-xs">/</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={jumlahT4}
+                            onChange={(e) => setJumlahT4(e.target.value)}
+                            placeholder="Jumlah"
+                            className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="bg-white border border-slate-200 rounded-lg p-3">
+                        <span className="block text-xs font-semibold text-slate-800 mb-2">
+                          Tahun 5
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={hadirT5}
+                            onChange={(e) => setHadirT5(e.target.value)}
+                            placeholder="Hadir"
+                            className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
+                          />
+                          <span className="text-slate-400 text-xs">/</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={jumlahT5}
+                            onChange={(e) => setJumlahT5(e.target.value)}
+                            placeholder="Jumlah"
+                            className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="bg-white border border-slate-200 rounded-lg p-3">
+                        <span className="block text-xs font-semibold text-slate-800 mb-2">
+                          Tahun 6
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={hadirT6}
+                            onChange={(e) => setHadirT6(e.target.value)}
+                            placeholder="Hadir"
+                            className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
+                          />
+                          <span className="text-slate-400 text-xs">/</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={jumlahT6}
+                            onChange={(e) => setJumlahT6(e.target.value)}
+                            placeholder="Jumlah"
+                            className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
+                          />
+                        </div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              ) : (
-                /* Cascading Unit Besar -> Unit Kecil + Tempoh/Minggu + Tarikh */
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      1. Unit Besar Kokurikulum
-                    </label>
-                    <select
-                      value={unitBesar}
-                      onChange={(e) => handleChangeUnitBesar(e.target.value as KategoriUnit)}
-                      className="w-full px-3 py-2 text-sm font-medium border border-slate-200 rounded-lg bg-white"
-                    >
-                      {UNIT_BESAR_LIST.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                )}
 
-                  <div>
+                {/* PIKeBM, KBAT & Guru */}
+                <div
+                  className={`grid grid-cols-1 gap-4 ${
+                    isWeeklyReport ? 'sm:grid-cols-2 lg:grid-cols-4' : ''
+                  }`}
+                >
+                  {isWeeklyReport && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Aktiviti PIKeBM
+                        </label>
+                        <select
+                          value={pikebm}
+                          onChange={(e) => setPikebm(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        >
+                          {PIKEBM_OPTIONS.map((p) => (
+                            <option key={p} value={p}>
+                              {p}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Tahap KBAT
+                        </label>
+                        <select
+                          value={kbat}
+                          onChange={(e) => setKbat(e.target.value)}
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                        >
+                          {KBAT_OPTIONS.map((k) => (
+                            <option key={k} value={k}>
+                              {k}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </>
+                  )}
+
+                  <div className={isWeeklyReport ? 'sm:col-span-2' : ''}>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      2. Unit Kecil ({unitBesar})
+                      {isCompetitionReport
+                        ? 'Nama Guru Pengiring'
+                        : isAssemblyReport
+                          ? 'Nama Guru Bertugas'
+                          : 'Nama Guru Penasihat Bertugas'}
                     </label>
                     <input
                       type="text"
-                      list="opr-sub-unit-list"
-                      value={unit}
-                      onChange={(e) => setUnit(e.target.value)}
-                      placeholder="Pilih atau taip nama unit..."
+                      value={teacher}
+                      onChange={(e) => setTeacher(e.target.value)}
+                      placeholder="cth: Cikgu Siti Noraini binti Harun"
                       required
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
                     />
-                    <datalist id="opr-sub-unit-list">
-                      {isAssemblyReport && (
-                        <option value="Semua Unit (Perhimpunan Sekolah)" />
-                      )}
-                      {filteredSmallUnits.map((u) => (
-                        <option key={u.name} value={u.name} />
-                      ))}
-                    </datalist>
                   </div>
+                </div>
 
+                {isWeeklyReport && (
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">
-                      {isAssemblyReport ? 'Bulan Perhimpunan' : 'Minggu Perjumpaan'}
-                    </label>
-                    <select
-                      value={week}
-                      onChange={(e) => setWeek(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                    >
-                      {periodOptions.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Tarikh Pelaksanaan
+                      Tajuk Aktiviti / Perjumpaan
                     </label>
                     <input
-                      type="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="cth: Latihan Kawad Kaki, Ikatan Buku Sila & Permainan Pengukuhan"
                       required
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono-tabular"
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                )}
+
+                {/* Ringkasan Aktiviti & Impak */}
+                <div className="space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        {isCompetitionReport
+                          ? 'Laporan Pertandingan / Program'
+                          : 'Perincian & Ringkasan Aktiviti Yang Dilaksanakan'}
+                      </label>
+                      <span className="text-[11px] text-slate-500 font-mono-tabular">
+                        {summary.length} aksara
+                      </span>
+                    </div>
+                    <textarea
+                      rows={5}
+                      value={summary}
+                      onChange={(e) => setSummary(e.target.value)}
+                      placeholder={
+                        isCompetitionReport
+                          ? `Huraikan perjalanan pertandingan atau program (pendaftaran, pusingan/acara yang disertai, penglibatan murid dan keputusan keseluruhan)...`
+                          : `Senaraikan dan huraikan semua aktiviti yang dijalankan secara terperinci (boleh guna senarai bernombor):\n1. Aktiviti pemanasan / taklimat keselamatan\n2. Latihan amali kemahiran teras unit\n3. Sisipan aktiviti PIKeBM dan refleksi kumpulan...`
+                      }
+                      required
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[140px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-800">
+                        {isCompetitionReport
+                          ? 'Impak (Keberhasilan, Refleksi Pencapaian Murid & Penambahbaikan)'
+                          : 'Impak, Keberhasilan & Refleksi Pencapaian Murid'}
+                      </label>
+                      <span className="text-[11px] text-slate-500 font-mono-tabular">
+                        {impact.length} aksara
+                      </span>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={impact}
+                      onChange={(e) => setImpact(e.target.value)}
+                      placeholder={
+                        isCompetitionReport
+                          ? `Nyatakan dengan jelas:\n• Keberhasilan program/pertandingan\n• Refleksi pencapaian murid\n• Cadangan penambahbaikan untuk penyertaan akan datang...`
+                          : `Nyatakan impak pembelajaran, peratusan penguasaan kemahiran mengikut aliran Tahun 4/5/6, sahsiah murid serta cadangan penambahbaikan untuk perjumpaan berikutnya...`
+                      }
+                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[120px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
                     />
                   </div>
                 </div>
-              )}
 
-              {/* Kehadiran 3 Aliran (Hanya untuk Laporan Perjumpaan Mingguan) */}
-              {isWeeklyReport && (
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-800">
-                        Kehadiran Murid Mengikut Aliran (Tahun 4, Tahun 5 & Tahun 6)
-                      </p>
-                      <p className="text-[11px] text-slate-500">
-                        Masukkan bilangan hadir dan jumlah ahli bagi setiap aliran atau tarik terus daripada rekod kehadiran.
-                      </p>
-                    </div>
+                {/* 4-Photo Upload Grid (2x2 Balanced) */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-xs font-semibold text-slate-800">
+                      Muat Naik Gambar Evidens (Maksimum 4 Keping)
+                    </label>
+                    <span className="text-[11px] text-slate-500 font-mono-tabular">
+                      {images.filter(Boolean).length} / 4 dipilih
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    {images.map((img, idx) => (
+                      <div
+                        key={idx}
+                        className="relative aspect-[16/10] border border-dashed border-slate-300 rounded-lg overflow-hidden bg-slate-50 flex items-center justify-center"
+                      >
+                        {img ? (
+                          <>
+                            <img
+                              src={img}
+                              alt={`Pratonton gambar ${idx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute bottom-2 left-2 px-2 py-0.5 text-[10px] font-semibold bg-slate-900/75 text-white rounded">
+                              Gambar {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => clearImageSlot(idx)}
+                              className="absolute top-2 right-2 p-1 bg-slate-900/75 text-white rounded-md hover:bg-slate-900 cursor-pointer"
+                              aria-label={`Padam gambar ${idx + 1}`}
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <label className="w-full h-full flex flex-col items-center justify-center cursor-pointer hover:bg-slate-100/80 transition-colors p-3 text-center">
+                            <Upload className="w-5 h-5 text-slate-400 mb-1.5" />
+                            <span className="text-xs font-semibold text-slate-700">
+                              Muat Naik Gambar {idx + 1}
+                            </span>
+                            <span className="text-[10px] text-slate-400 mt-0.5">
+                              JPG / PNG · Dimampatkan automatik
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => {
+                                handleImageSlotChange(idx, e.target.files?.[0]);
+                                e.target.value = '';
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Action Footer with Preview Before Submit */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={handleCloseFormModal}
+                    className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <button
                       type="button"
-                      onClick={pullAttendanceFromLog}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-100 self-start sm:self-auto cursor-pointer"
+                      onClick={handleOpenPreview}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-[#0F3D5E] bg-sky-50 border border-[#0F3D5E]/25 rounded-lg hover:bg-sky-100/80 cursor-pointer"
                     >
-                      <Users className="w-3.5 h-3.5" />
-                      <span>Tarik Rekod Kehadiran Unit</span>
+                      <Eye className="w-4 h-4" />
+                      <span>Lihat Paparan Sebelum Hantar</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="px-5 py-2 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
+                    >
+                      {submitting
+                        ? editingReport
+                          ? 'Menyimpan...'
+                          : 'Menghantar...'
+                        : editingReport
+                          ? 'Simpan Kemas Kini'
+                          : 'Hantar Laporan OPR'}
                     </button>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div className="bg-white border border-slate-200 rounded-lg p-3">
-                      <span className="block text-xs font-semibold text-slate-800 mb-2">
-                        Tahun 4
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          value={hadirT4}
-                          onChange={(e) => setHadirT4(e.target.value)}
-                          placeholder="Hadir"
-                          className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
-                        />
-                        <span className="text-slate-400 text-xs">/</span>
-                        <input
-                          type="number"
-                          min={0}
-                          value={jumlahT4}
-                          onChange={(e) => setJumlahT4(e.target.value)}
-                          placeholder="Jumlah"
-                          className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="bg-white border border-slate-200 rounded-lg p-3">
-                      <span className="block text-xs font-semibold text-slate-800 mb-2">
-                        Tahun 5
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          value={hadirT5}
-                          onChange={(e) => setHadirT5(e.target.value)}
-                          placeholder="Hadir"
-                          className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
-                        />
-                        <span className="text-slate-400 text-xs">/</span>
-                        <input
-                          type="number"
-                          min={0}
-                          value={jumlahT5}
-                          onChange={(e) => setJumlahT5(e.target.value)}
-                          placeholder="Jumlah"
-                          className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="bg-white border border-slate-200 rounded-lg p-3">
-                      <span className="block text-xs font-semibold text-slate-800 mb-2">
-                        Tahun 6
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={0}
-                          value={hadirT6}
-                          onChange={(e) => setHadirT6(e.target.value)}
-                          placeholder="Hadir"
-                          className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
-                        />
-                        <span className="text-slate-400 text-xs">/</span>
-                        <input
-                          type="number"
-                          min={0}
-                          value={jumlahT6}
-                          onChange={(e) => setJumlahT6(e.target.value)}
-                          placeholder="Jumlah"
-                          className="w-full px-2.5 py-1.5 text-sm font-mono-tabular border border-slate-200 rounded-md"
-                        />
-                      </div>
-                    </div>
-                  </div>
                 </div>
-              )}
+              </form>
+            )}
+          </div>
+        </div>
+      )}
 
-              {/* PIKeBM, KBAT & Guru (PIKeBM & KBAT hanya untuk Laporan Perjumpaan Mingguan) */}
-              <div
-                className={`grid grid-cols-1 gap-4 ${
-                  isWeeklyReport ? 'sm:grid-cols-2 lg:grid-cols-4' : ''
-                }`}
-              >
-                {isWeeklyReport && (
-                  <>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Aktiviti PIKeBM
-                      </label>
-                      <select
-                        value={pikebm}
-                        onChange={(e) => setPikebm(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                      >
-                        {PIKEBM_OPTIONS.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        Tahap KBAT
-                      </label>
-                      <select
-                        value={kbat}
-                        onChange={(e) => setKbat(e.target.value)}
-                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                      >
-                        {KBAT_OPTIONS.map((k) => (
-                          <option key={k} value={k}>
-                            {k}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </>
-                )}
-
-                <div className={isWeeklyReport ? 'sm:col-span-2' : ''}>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    {isCompetitionReport
-                      ? 'Nama Guru Pengiring'
-                      : isAssemblyReport
-                        ? 'Nama Guru Bertugas'
-                        : 'Nama Guru Penasihat Bertugas'}
-                  </label>
-                  <input
-                    type="text"
-                    value={teacher}
-                    onChange={(e) => setTeacher(e.target.value)}
-                    placeholder="cth: Cikgu Siti Noraini binti Harun"
-                    required
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
+      {/* Modal Pengesahan Padam Laporan */}
+      {reportToDelete && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/55 backdrop-blur-[1px] flex items-center justify-center p-4 no-print">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-lg bg-rose-50 text-rose-600 shrink-0">
+                <Trash2 className="w-5 h-5" />
               </div>
-
-              {isWeeklyReport && (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Tajuk Aktiviti / Perjumpaan
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="cth: Latihan Kawad Kaki, Ikatan Buku Sila & Permainan Pengukuhan"
-                    required
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                  />
-                </div>
-              )}
-
-              {/* Ruang Besar Untuk Pengisian Pelbagai Aktiviti & Impak */}
-              <div className="space-y-4">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-slate-800">
-                      {isCompetitionReport
-                        ? 'Laporan Pertandingan / Program'
-                        : 'Perincian & Ringkasan Aktiviti Yang Dilaksanakan'}
-                    </label>
-                    <span className="text-[11px] text-slate-500 font-mono-tabular">
-                      {summary.length} aksara
-                    </span>
-                  </div>
-                  <textarea
-                    rows={6}
-                    value={summary}
-                    onChange={(e) => setSummary(e.target.value)}
-                    placeholder={
-                      isCompetitionReport
-                        ? `Huraikan perjalanan pertandingan atau program (pendaftaran, pusingan/acara yang disertai, penglibatan murid dan keputusan keseluruhan)...`
-                        : `Senaraikan dan huraikan semua aktiviti yang dijalankan secara terperinci (boleh guna senarai bernombor):\n1. Aktiviti pemanasan / taklimat keselamatan\n2. Latihan amali kemahiran teras unit\n3. Sisipan aktiviti PIKeBM dan refleksi kumpulan...`
-                    }
-                    required
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[155px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold text-slate-800">
-                      {isCompetitionReport
-                        ? 'Impak (Keberhasilan, Refleksi Pencapaian Murid & Penambahbaikan)'
-                        : 'Impak, Keberhasilan & Refleksi Pencapaian Murid'}
-                    </label>
-                    <span className="text-[11px] text-slate-500 font-mono-tabular">
-                      {impact.length} aksara
-                    </span>
-                  </div>
-                  <textarea
-                    rows={5}
-                    value={impact}
-                    onChange={(e) => setImpact(e.target.value)}
-                    placeholder={
-                      isCompetitionReport
-                        ? `Nyatakan dengan jelas:\n• Keberhasilan program/pertandingan\n• Refleksi pencapaian murid\n• Cadangan penambahbaikan untuk penyertaan akan datang...`
-                        : `Nyatakan impak pembelajaran, peratusan penguasaan kemahiran mengikut aliran Tahun 4/5/6, sahsiah murid serta cadangan penambahbaikan untuk perjumpaan berikutnya...`
-                    }
-                    className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[135px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
-                  />
-                </div>
-              </div>
-
-              {/* 6-Photo Upload Grid */}
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-2">
-                  Muat Naik Gambar Evidens (Sehingga 6 Keping)
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {images.map((img, idx) => (
-                    <div
-                      key={idx}
-                      className="relative aspect-[4/3] border border-dashed border-slate-300 rounded-lg overflow-hidden bg-slate-50 flex items-center justify-center"
-                    >
-                      {img ? (
-                        <>
-                          <img
-                            src={img}
-                            alt={`Pratonton gambar ${idx + 1}`}
-                            className="w-full h-full object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => clearImageSlot(idx)}
-                            className="absolute top-1.5 right-1.5 p-1 bg-slate-900/75 text-white rounded-md hover:bg-slate-900 cursor-pointer"
-                            aria-label={`Padam gambar ${idx + 1}`}
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      ) : (
-                        <label className="w-full h-full flex flex-col items-center justify-center cursor-pointer hover:bg-slate-100/80 transition-colors p-2 text-center">
-                          <Upload className="w-4 h-4 text-slate-400 mb-1" />
-                          <span className="text-xs font-medium text-slate-600">
-                            Gambar {idx + 1}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) =>
-                              handleImageSlotChange(idx, e.target.files?.[0])
-                            }
-                            className="hidden"
-                          />
-                        </label>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                <h3 className="text-base font-bold text-slate-900">
+                  Padam Laporan OPR?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Adakah anda pasti ingin memadam laporan{' '}
+                  <span className="font-semibold text-slate-900">
+                    "{reportToDelete.title}"
+                  </span>{' '}
+                  ({reportToDelete.unit} · {reportToDelete.date})? Tindakan ini tidak boleh
+                  diundur.
+                </p>
               </div>
+            </div>
 
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => onSetShowNewModal(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="px-5 py-2 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
-                >
-                  {submitting ? 'Menghantar Laporan...' : 'Hantar Laporan OPR'}
-                </button>
-              </div>
-            </form>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setReportToDelete(null)}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteReport}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                {deleting ? 'Memadam...' : 'Ya, Padam Laporan'}
+              </button>
+            </div>
           </div>
         </div>
       )}

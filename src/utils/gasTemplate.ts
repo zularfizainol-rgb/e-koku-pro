@@ -596,8 +596,8 @@ function doGet() {
         verifiedBy: String(r.verifiedBy || ''),
         verifiedDate: String(r.verifiedDate || ''),
         customImages: [
-          String(r.img1 || ''), String(r.img2 || ''), String(r.img3 || ''),
-          String(r.img4 || ''), String(r.img5 || ''), String(r.img6 || '')
+          String(r.img1 || ''), String(r.img2 || ''),
+          String(r.img3 || ''), String(r.img4 || '')
         ]
       };
     }).sort(function (a, b) { return b.id - a.id; });
@@ -731,9 +731,9 @@ function doPost(e) {
   var preUploadedSLogo = '';
   var preUploadedTLogo = '';
 
-  if (action === 'SUBMIT_REPORT') {
+  if (action === 'SUBMIT_REPORT' || action === 'UPDATE_REPORT') {
     preUploadedImgs = [];
-    for (var preI = 0; preI < 6; preI++) {
+    for (var preI = 0; preI < 4; preI++) {
       var rawPreImg = (data.customImages && data.customImages[preI]) || '';
       preUploadedImgs.push(
         saveBase64ToDrive_(rawPreImg, (data.unit || 'Unit') + '_' + (data.week || 'W') + '_Img' + (preI + 1))
@@ -847,7 +847,7 @@ function doPost(e) {
     if (action === 'SUBMIT_REPORT') {
       var sheet = getSheetOrCreate_(ss, 'Laporan_OPR');
       var headers = DB_CONFIG.SHEETS.Laporan_OPR;
-      var imgs = preUploadedImgs || ['', '', '', '', '', ''];
+      var imgs = preUploadedImgs || ['', '', '', ''];
       var rowObj = {
         id: Number(data.id) || Date.now(),
         reportCategory: String(data.reportCategory || 'Laporan Perjumpaan Mingguan'),
@@ -867,14 +867,71 @@ function doPost(e) {
         status: String(data.status || 'Menunggu Pengesahan'),
         verifiedBy: '',
         verifiedDate: '',
-        img1: imgs[0], img2: imgs[1], img3: imgs[2],
-        img4: imgs[3], img5: imgs[4], img6: imgs[5]
+        img1: imgs[0] || '', img2: imgs[1] || '', img3: imgs[2] || '',
+        img4: imgs[3] || '', img5: '', img6: ''
       };
       sheet.appendRow(writeRowByHeaders_(headers, rowObj));
       if (rowObj.reportCategory !== 'Laporan Pertandingan / Program') {
         upsertUnitsInSheet_(ss, [{ name: rowObj.unit, type: rowObj.type }]);
       }
       return jsonOut_({ status: 'success', message: 'Laporan & gambar disimpan ke Google Sheets & Drive!', imageUrls: imgs });
+    }
+
+    if (action === 'UPDATE_REPORT') {
+      var uRepSheet = getSheetOrCreate_(ss, 'Laporan_OPR');
+      var uRepHeaders = DB_CONFIG.SHEETS.Laporan_OPR;
+      var uRepRows = readSheetRows_(ss, 'Laporan_OPR');
+      var uImgs = preUploadedImgs || ['', '', '', ''];
+      var foundRepIdx = -1;
+      for (var uri = 0; uri < uRepRows.length; uri++) {
+        if (String(uRepRows[uri].id) === String(data.id)) {
+          foundRepIdx = uri;
+          break;
+        }
+      }
+      if (foundRepIdx === -1) {
+        return jsonOut_({ status: 'error', message: 'Laporan tidak ditemui di Google Sheets.' });
+      }
+      var prevRep = uRepRows[foundRepIdx];
+      var updatedRowObj = {
+        id: Number(prevRep.id) || Number(data.id),
+        reportCategory: String(data.reportCategory || prevRep.reportCategory || 'Laporan Perjumpaan Mingguan'),
+        type: String(data.type !== undefined ? data.type : prevRep.type || ''),
+        unit: String(data.unit !== undefined ? data.unit : prevRep.unit || ''),
+        week: String(data.week !== undefined ? data.week : prevRep.week || ''),
+        date: String(data.date !== undefined ? data.date : prevRep.date || ''),
+        attendance: String(data.attendance !== undefined ? data.attendance : prevRep.attendance || ''),
+        participantCount: data.participantCount ? String(data.participantCount) : '',
+        achievement: data.achievement ? String(data.achievement) : '',
+        pikebm: String(data.pikebm !== undefined ? data.pikebm : prevRep.pikebm || ''),
+        kbat: String(data.kbat !== undefined ? data.kbat : prevRep.kbat || ''),
+        title: String(data.title !== undefined ? data.title : prevRep.title || ''),
+        summary: String(data.summary !== undefined ? data.summary : prevRep.summary || ''),
+        impact: String(data.impact !== undefined ? data.impact : prevRep.impact || ''),
+        teacher: String(data.teacher !== undefined ? data.teacher : prevRep.teacher || ''),
+        status: String(prevRep.status || 'Menunggu Pengesahan'),
+        verifiedBy: String(prevRep.verifiedBy || ''),
+        verifiedDate: String(prevRep.verifiedDate || ''),
+        img1: uImgs[0] || '', img2: uImgs[1] || '', img3: uImgs[2] || '',
+        img4: uImgs[3] || '', img5: '', img6: ''
+      };
+      uRepSheet.getRange(foundRepIdx + 2, 1, 1, uRepHeaders.length).setValues([writeRowByHeaders_(uRepHeaders, updatedRowObj)]);
+      if (updatedRowObj.reportCategory !== 'Laporan Pertandingan / Program') {
+        upsertUnitsInSheet_(ss, [{ name: updatedRowObj.unit, type: updatedRowObj.type }]);
+      }
+      return jsonOut_({ status: 'success', message: 'Laporan OPR berjaya dikemas kini!', imageUrls: uImgs });
+    }
+
+    if (action === 'DELETE_REPORT') {
+      var dRepSheet = getSheetOrCreate_(ss, 'Laporan_OPR');
+      var dRepRows = readSheetRows_(ss, 'Laporan_OPR');
+      for (var dri = dRepRows.length - 1; dri >= 0; dri--) {
+        if (String(dRepRows[dri].id) === String(data.id)) {
+          dRepSheet.deleteRow(dri + 2);
+          return jsonOut_({ status: 'success', message: 'Laporan OPR berjaya dipadam!' });
+        }
+      }
+      return jsonOut_({ status: 'error', message: 'Laporan tidak ditemui di Google Sheets.' });
     }
 
     if (action === 'VERIFY_REPORT') {

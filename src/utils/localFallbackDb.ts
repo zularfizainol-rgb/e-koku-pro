@@ -361,6 +361,7 @@ export function applyStaticAction<T = Record<string, unknown>>(
 
   if (action === 'SUBMIT_REPORT') {
     const rep = data || {};
+    const rawImgs = Array.isArray(rep.customImages) ? rep.customImages : [];
     const newReport: LaporanOPR = {
       id: Number(rep.id) || Date.now(),
       reportCategory: String(rep.reportCategory || 'Laporan Perjumpaan Mingguan'),
@@ -380,14 +381,68 @@ export function applyStaticAction<T = Record<string, unknown>>(
       status: String(rep.status || 'Menunggu Pengesahan'),
       verifiedBy: '',
       verifiedDate: '',
-      customImages: Array.isArray(rep.customImages) ? rep.customImages.slice(0, 6) : [],
+      customImages: Array.from({ length: 4 }, (_, i) => String(rawImgs[i] || '')),
     };
     if (newReport.reportCategory !== 'Laporan Pertandingan / Program') {
       upsertStaticUnit(db, newReport.unit, newReport.type);
     }
     db.reports.unshift(newReport);
     writeStaticDb(db);
-    return { status: 'success', message: 'Laporan disimpan (mod pelayar).' } as { status: string; message?: string } & T;
+    return {
+      status: 'success',
+      message: 'Laporan disimpan (mod pelayar).',
+      imageUrls: newReport.customImages,
+    } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'UPDATE_REPORT') {
+    const rep = data || {};
+    const idx = db.reports.findIndex((r) => String(r.id) === String(rep.id));
+    if (idx === -1) {
+      throw new Error('Laporan yang hendak dikemas kini tidak ditemui.');
+    }
+    const existing = db.reports[idx];
+    const rawImgs = Array.isArray(rep.customImages) ? rep.customImages : existing.customImages || [];
+    const nextImgs = Array.from({ length: 4 }, (_, i) => String(rawImgs[i] || ''));
+    const nextCat = String(rep.reportCategory || existing.reportCategory || 'Laporan Perjumpaan Mingguan');
+    const updated: LaporanOPR = {
+      ...existing,
+      reportCategory: nextCat,
+      type: String(rep.type ?? existing.type),
+      unit: String(rep.unit ?? existing.unit),
+      week: String(rep.week ?? existing.week),
+      date: String(rep.date ?? existing.date),
+      attendance: String(rep.attendance ?? existing.attendance),
+      participantCount: rep.participantCount ? String(rep.participantCount) : undefined,
+      achievement: rep.achievement ? String(rep.achievement) : undefined,
+      pikebm: String(rep.pikebm ?? existing.pikebm),
+      kbat: String(rep.kbat ?? existing.kbat),
+      title: String(rep.title ?? existing.title),
+      summary: String(rep.summary ?? existing.summary),
+      impact: String(rep.impact ?? existing.impact),
+      teacher: String(rep.teacher ?? existing.teacher),
+      customImages: nextImgs,
+    };
+    db.reports[idx] = updated;
+    if (nextCat !== 'Laporan Pertandingan / Program') {
+      upsertStaticUnit(db, updated.unit, updated.type);
+    }
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      message: 'Laporan berjaya dikemas kini (mod pelayar).',
+      imageUrls: nextImgs,
+    } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'DELETE_REPORT') {
+    const targetId = String(data?.id);
+    db.reports = db.reports.filter((r) => String(r.id) !== targetId);
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      message: 'Laporan berjaya dipadam.',
+    } as { status: string; message?: string } & T;
   }
 
   if (action === 'VERIFY_REPORT') {
