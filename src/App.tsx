@@ -46,13 +46,13 @@ type TabKey =
 
 const NAV_ITEMS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { key: 'reports', label: 'Laporan OPR', icon: FileText },
   { key: 'students', label: 'Data Murid (Excel)', icon: FileSpreadsheet },
   { key: 'attendance', label: 'Kehadiran Kokurikulum', icon: Users },
-  { key: 'parent-check', label: 'Semakan Ibu Bapa', icon: UserSearch },
+  { key: 'reports', label: 'Laporan OPR', icon: FileText },
   { key: 'takwim', label: 'Takwim Koku', icon: Calendar },
   { key: 'silibus', label: 'Silibus & Carta', icon: BookOpen },
   { key: 'settings', label: 'Tetapan & GAS', icon: Cloud },
+  { key: 'parent-check', label: 'Semakan Ibu Bapa', icon: UserSearch },
 ];
 
 export default function App() {
