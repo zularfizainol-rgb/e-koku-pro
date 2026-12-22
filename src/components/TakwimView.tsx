@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { CalendarPlus, ExternalLink, Search, CheckCircle2, AlertCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarPlus,
+  CheckCircle2,
+  ExternalLink,
+  Link2,
+  Pencil,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import {
   TakwimItem,
   TAKWIM_CATEGORIES,
@@ -24,6 +33,8 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('Semua');
   const [showModal, setShowModal] = useState(false);
+  const [editingItem, setEditingItem] = useState<TakwimItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TakwimItem | null>(null);
 
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [title, setTitle] = useState('');
@@ -31,6 +42,7 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
   const [status, setStatus] = useState('Dirancang');
   const [linkedId, setLinkedId] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [updatingKey, setUpdatingKey] = useState<string | null>(null);
   const [statusFeedback, setStatusFeedback] = useState<{
@@ -47,6 +59,28 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
     return matchCat && matchText;
   });
 
+  function openAddModal() {
+    setEditingItem(null);
+    setDate(new Date().toISOString().slice(0, 10));
+    setTitle('');
+    setCat(TAKWIM_CATEGORIES[0]);
+    setStatus('Dirancang');
+    setLinkedId('');
+    setErrorMsg('');
+    setShowModal(true);
+  }
+
+  function openEditModal(item: TakwimItem) {
+    setEditingItem(item);
+    setDate(item.date || new Date().toISOString().slice(0, 10));
+    setTitle(item.title || '');
+    setCat(TAKWIM_CATEGORIES.includes(item.cat) ? item.cat : TAKWIM_CATEGORIES[0]);
+    setStatus(item.status || 'Dirancang');
+    setLinkedId(item.linkedId ? String(item.linkedId) : '');
+    setErrorMsg('');
+    setShowModal(true);
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim() || !date) {
@@ -55,26 +89,70 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
     }
     setSaving(true);
     setErrorMsg('');
+    setStatusFeedback(null);
     try {
-      await postEkokuAction('ADD_TAKWIM', {
-        date,
-        title: title.trim(),
-        cat,
-        status,
-        linkedId: linkedId ? Number(linkedId) : null,
-      });
+      if (editingItem) {
+        await postEkokuAction('UPDATE_TAKWIM', {
+          id: editingItem.id,
+          origDate: editingItem.date,
+          origTitle: editingItem.title,
+          date,
+          title: title.trim(),
+          cat,
+          status,
+          linkedId: linkedId ? Number(linkedId) : null,
+        });
+      } else {
+        await postEkokuAction('ADD_TAKWIM', {
+          date,
+          title: title.trim(),
+          cat,
+          status,
+          linkedId: linkedId ? Number(linkedId) : null,
+        });
+      }
       await onRefresh();
       setShowModal(false);
+      setEditingItem(null);
       setTitle('');
       setLinkedId('');
       setStatusFeedback({
         type: 'success',
-        text: 'Aktiviti takwim baharu berjaya ditambah.',
+        text: editingItem
+          ? 'Maklumat aktiviti takwim berjaya dikemas kini.'
+          : 'Aktiviti takwim baharu berjaya ditambah.',
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan takwim.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setStatusFeedback(null);
+    try {
+      await postEkokuAction('DELETE_TAKWIM', {
+        id: deleteTarget.id,
+        date: deleteTarget.date,
+        title: deleteTarget.title,
+      });
+      await onRefresh();
+      setStatusFeedback({
+        type: 'success',
+        text: `Aktiviti "${deleteTarget.title}" telah dipadam daripada takwim.`,
+      });
+      setDeleteTarget(null);
+    } catch (err) {
+      setStatusFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal memadam aktiviti takwim.',
+      });
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -117,7 +195,7 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => setShowModal(true)}
+          onClick={openAddModal}
           className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <CalendarPlus className="w-4 h-4" />
@@ -181,14 +259,15 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
                 <th className="py-3 px-5 whitespace-nowrap">Tarikh</th>
                 <th className="py-3 px-5">Program / Aktiviti</th>
                 <th className="py-3 px-5 whitespace-nowrap">Kategori</th>
-                <th className="py-3 px-5 whitespace-nowrap">Status (Boleh Edit)</th>
-                <th className="py-3 px-5 text-right whitespace-nowrap">Pautan OPR</th>
+                <th className="py-3 px-5 whitespace-nowrap">Status</th>
+                <th className="py-3 px-5 whitespace-nowrap">Pautan OPR</th>
+                <th className="py-3 px-5 text-right whitespace-nowrap">Tindakan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-slate-500">
+                  <td colSpan={6} className="py-10 text-center text-slate-500">
                     Tiada aktiviti takwim ditemui untuk tapisan semasa.
                   </td>
                 </tr>
@@ -196,6 +275,9 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
                 filtered.map((item, idx) => {
                   const rowKey = `${item.id ?? item.date}-${idx}`;
                   const isUpdating = updatingKey === rowKey;
+                  const linkedReport = item.linkedId
+                    ? reports.find((r) => Number(r.id) === Number(item.linkedId))
+                    : null;
                   const statusTone =
                     item.status === 'Selesai'
                       ? 'text-emerald-700 border-emerald-200 bg-emerald-50/60'
@@ -234,19 +316,55 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
                           ))}
                         </select>
                       </td>
-                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                      <td className="py-3.5 px-5 whitespace-nowrap">
                         {item.linkedId ? (
                           <button
                             type="button"
                             onClick={() => onOpenReportById(Number(item.linkedId))}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F3D5E] hover:underline cursor-pointer"
+                            title={
+                              linkedReport
+                                ? `${linkedReport.unit} (${linkedReport.week}) — ${linkedReport.title}`
+                                : 'Buka Laporan OPR'
+                            }
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F3D5E] hover:underline cursor-pointer"
                           >
                             <span>Buka OPR</span>
                             <ExternalLink className="w-3.5 h-3.5" />
                           </button>
                         ) : (
-                          <span className="text-xs text-slate-400">Tiada pautan</span>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-[#0F3D5E] cursor-pointer"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Pautkan OPR</span>
+                          </button>
                         )}
+                      </td>
+                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            aria-label={`Edit ${item.title}`}
+                            title="Edit aktiviti / pautan OPR"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 hover:text-[#0F3D5E] hover:border-[#0F3D5E]/30 cursor-pointer transition-colors"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            aria-label={`Padam ${item.title}`}
+                            title="Padam aktiviti"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 bg-white border border-rose-200 rounded-lg hover:bg-rose-50 cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Padam</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -257,17 +375,22 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
         </div>
       </div>
 
-      {/* Modal Tambah Takwim */}
+      {/* Modal Tambah / Edit Takwim */}
       {showModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg overflow-hidden shadow-xl">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900">
-                Tambah Aktiviti Takwim Baharu
+                {editingItem
+                  ? 'Edit Aktiviti Takwim'
+                  : 'Tambah Aktiviti Takwim Baharu'}
               </h2>
               <button
                 type="button"
-                onClick={() => setShowModal(false)}
+                onClick={() => {
+                  setShowModal(false);
+                  setEditingItem(null);
+                }}
                 className="text-sm text-slate-500 hover:text-slate-900 cursor-pointer"
               >
                 Tutup
@@ -355,12 +478,20 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
                     </option>
                   ))}
                 </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {reports.length === 0
+                    ? 'Belum ada laporan OPR dihantar. Cipta laporan di menu Laporan OPR dahulu, kemudian klik Edit atau Pautkan OPR di sini.'
+                    : 'Pilih laporan OPR yang telah dihantar dalam menu Laporan OPR untuk dipautkan ke aktiviti takwim ini.'}
+                </p>
               </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  onClick={() => {
+                    setShowModal(false);
+                    setEditingItem(null);
+                  }}
                   className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   Batal
@@ -370,10 +501,56 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
                   disabled={saving}
                   className="px-4 py-2 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 cursor-pointer"
                 >
-                  {saving ? 'Menyimpan...' : 'Simpan Takwim'}
+                  {saving
+                    ? 'Menyimpan...'
+                    : editingItem
+                      ? 'Simpan Perubahan'
+                      : 'Simpan Takwim'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Pengesahan Padam Takwim */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md overflow-hidden shadow-xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-base font-bold text-slate-900">
+                  Padam Aktiviti Takwim?
+                </h2>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Anda pasti mahu memadam{' '}
+                  <strong className="text-slate-900">&ldquo;{deleteTarget.title}&rdquo;</strong>{' '}
+                  ({deleteTarget.date})? Tindakan ini tidak memadam Laporan OPR asal.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={deleting}
+                className="px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+              >
+                {deleting ? 'Memadam...' : 'Ya, Padam'}
+              </button>
+            </div>
           </div>
         </div>
       )}

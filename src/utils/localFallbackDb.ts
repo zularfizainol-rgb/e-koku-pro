@@ -509,6 +509,43 @@ export function applyStaticAction<T = Record<string, unknown>>(
     return { status: 'success', message: 'Status takwim dikemas kini.' } as { status: string; message?: string } & T;
   }
 
+  if (action === 'UPDATE_TAKWIM') {
+    const origDate = String(data?.origDate || data?.date || '');
+    const origTitle = String(data?.origTitle || data?.title || '');
+    const idx = db.takwim.findIndex((t) =>
+      data?.id != null && t.id != null
+        ? String(t.id) === String(data.id)
+        : t.date === origDate && t.title === origTitle
+    );
+    if (idx !== -1) {
+      db.takwim[idx] = {
+        ...db.takwim[idx],
+        id: db.takwim[idx].id ?? Date.now(),
+        date: String(data?.date || ''),
+        title: String(data?.title || ''),
+        cat: String(data?.cat || db.takwim[idx].cat),
+        status: String(data?.status || 'Dirancang'),
+        linkedId: data?.linkedId ? Number(data.linkedId) : null,
+      };
+      db.takwim.sort((a, b) => a.date.localeCompare(b.date));
+      writeStaticDb(db);
+    }
+    return { status: 'success', message: 'Aktiviti takwim dikemas kini.' } as { status: string; message?: string } & T;
+  }
+
+  if (action === 'DELETE_TAKWIM') {
+    const idx = db.takwim.findIndex((t) =>
+      data?.id != null && t.id != null
+        ? String(t.id) === String(data.id)
+        : t.date === String(data?.date || '') && t.title === String(data?.title || '')
+    );
+    if (idx !== -1) {
+      db.takwim.splice(idx, 1);
+      writeStaticDb(db);
+    }
+    return { status: 'success', message: 'Aktiviti takwim dipadam.' } as { status: string; message?: string } & T;
+  }
+
   if (action === 'UPLOAD_CARTA') {
     const cleanUnit = String(data?.unit || '');
     const unitKey = normalizeUnitKey(cleanUnit);

@@ -1049,6 +1049,54 @@ function doPost(e) {
       return jsonOut_({ status: 'success', message: 'Status takwim berjaya dikemas kini.' });
     }
 
+    if (action === 'UPDATE_TAKWIM') {
+      var utSheet = getSheetOrCreate_(ss, 'Takwim_Koku');
+      var utRows = readSheetRows_(ss, 'Takwim_Koku');
+      var uOrigDate = String(data.origDate || data.date || '');
+      var uOrigTitle = String(data.origTitle || data.title || '');
+      var uFound = false;
+      for (var uti = 0; uti < utRows.length; uti++) {
+        var uMatchId = data.id != null && utRows[uti].id && String(utRows[uti].id) === String(data.id);
+        var uMatchKey = utRows[uti].date === uOrigDate && utRows[uti].title === uOrigTitle;
+        if (uMatchId || uMatchKey) {
+          var uRowArr = writeRowByHeaders_(DB_CONFIG.SHEETS.Takwim_Koku, {
+            id: utRows[uti].id || data.id || Date.now(),
+            date: String(data.date || ''),
+            title: String(data.title || ''),
+            cat: String(data.cat || ''),
+            status: String(data.status || 'Dirancang'),
+            linkedId: data.linkedId ? Number(data.linkedId) : ''
+          });
+          utSheet.getRange(uti + 2, 1, 1, uRowArr.length).setValues([uRowArr]);
+          uFound = true;
+          break;
+        }
+      }
+      if (!uFound) {
+        return jsonOut_({ status: 'error', message: 'Rekod takwim tidak ditemui.' });
+      }
+      return jsonOut_({ status: 'success', message: 'Aktiviti takwim berjaya dikemas kini.' });
+    }
+
+    if (action === 'DELETE_TAKWIM') {
+      var dtSheet = getSheetOrCreate_(ss, 'Takwim_Koku');
+      var dtRows = readSheetRows_(ss, 'Takwim_Koku');
+      var dFound = false;
+      for (var dti = 0; dti < dtRows.length; dti++) {
+        var dMatchId = data.id != null && dtRows[dti].id && String(dtRows[dti].id) === String(data.id);
+        var dMatchKey = dtRows[dti].date === String(data.date || '') && dtRows[dti].title === String(data.title || '');
+        if (dMatchId || dMatchKey) {
+          dtSheet.deleteRow(dti + 2);
+          dFound = true;
+          break;
+        }
+      }
+      if (!dFound) {
+        return jsonOut_({ status: 'error', message: 'Rekod takwim tidak ditemui.' });
+      }
+      return jsonOut_({ status: 'success', message: 'Aktiviti takwim berjaya dipadam.' });
+    }
+
     if (action === 'UPLOAD_CARTA') {
       var cSheet = getSheetOrCreate_(ss, 'Carta_Unit');
       var targetCartaUnit = String(data.unit || '').trim();

@@ -215,6 +215,40 @@ export function applyDatasetMutation(
     };
   }
 
+  if (action === 'UPDATE_TAKWIM') {
+    const origDate = String(data.origDate || data.date || '');
+    const origTitle = String(data.origTitle || data.title || '');
+    const nextTakwim = prev.takwim
+      .map((item) => {
+        const matchById = data.id != null && item.id != null && String(item.id) === String(data.id);
+        const matchByKey = item.date === origDate && item.title === origTitle;
+        if (!matchById && !matchByKey) return item;
+        return {
+          ...item,
+          date: String(data.date || ''),
+          title: String(data.title || ''),
+          cat: String(data.cat || item.cat),
+          status: String(data.status || 'Dirancang'),
+          linkedId: data.linkedId ? Number(data.linkedId) : null,
+        };
+      })
+      .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    return { ...prev, takwim: nextTakwim };
+  }
+
+  if (action === 'DELETE_TAKWIM') {
+    const targetDate = String(data.date || '');
+    const targetTitle = String(data.title || '');
+    return {
+      ...prev,
+      takwim: prev.takwim.filter((item) => {
+        const matchById = data.id != null && item.id != null && String(item.id) === String(data.id);
+        const matchByKey = item.date === targetDate && item.title === targetTitle;
+        return !(matchById || matchByKey);
+      }),
+    };
+  }
+
   if (action === 'UPLOAD_CARTA') {
     const cleanUnit = String(data.unit || '');
     const unitKey = normalizeUnitKey(cleanUnit);

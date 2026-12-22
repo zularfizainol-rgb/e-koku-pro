@@ -785,6 +785,67 @@ async function startServer() {
         return;
       }
 
+      if (action === 'UPDATE_TAKWIM') {
+        const payload = data || {};
+        const nextDate = String(payload.date || '').trim();
+        const nextTitle = String(payload.title || '').trim();
+        const nextCat = String(payload.cat || '').trim();
+        const nextStatus = String(payload.status || 'Dirancang').trim();
+        if (!nextDate || !nextTitle) {
+          res.status(400).json({ status: 'error', message: 'Tarikh dan tajuk takwim wajib diisi.' });
+          return;
+        }
+        if (!['Dirancang', 'Selesai', 'Ditangguh'].includes(nextStatus)) {
+          res.status(400).json({ status: 'error', message: 'Status takwim tidak sah.' });
+          return;
+        }
+        const origDate = String(payload.origDate || payload.date || '');
+        const origTitle = String(payload.origTitle || payload.title || '');
+        const idx = db.takwim.findIndex((t) => {
+          if (payload.id != null && t.id != null) {
+            return String(t.id) === String(payload.id);
+          }
+          return t.date === origDate && t.title === origTitle;
+        });
+        if (idx === -1) {
+          res.status(404).json({ status: 'error', message: 'Rekod takwim tidak ditemui.' });
+          return;
+        }
+        db.takwim[idx] = {
+          ...db.takwim[idx],
+          id: db.takwim[idx].id ?? Date.now(),
+          date: nextDate,
+          title: nextTitle,
+          cat: nextCat || db.takwim[idx].cat,
+          status: nextStatus,
+          linkedId: payload.linkedId ? Number(payload.linkedId) : null,
+        };
+        db.takwim.sort((a, b) => a.date.localeCompare(b.date));
+        writeDb(db);
+        res.json({ status: 'success', message: 'Aktiviti takwim berjaya dikemas kini.' });
+        return;
+      }
+
+      if (action === 'DELETE_TAKWIM') {
+        const payload = data || {};
+        const targetDate = String(payload.date || '');
+        const targetTitle = String(payload.title || '');
+        const idx = db.takwim.findIndex((t) => {
+          if (payload.id != null && t.id != null) {
+            return String(t.id) === String(payload.id);
+          }
+          return t.date === targetDate && t.title === targetTitle;
+        });
+        if (idx === -1) {
+          res.status(404).json({ status: 'error', message: 'Rekod takwim tidak ditemui.' });
+          return;
+        }
+        db.takwim.splice(idx, 1);
+        writeDb(db);
+        res.json({ status: 'success', message: 'Aktiviti takwim berjaya dipadam.' });
+        return;
+      }
+
       if (action === 'UPLOAD_CARTA') {
         const cleanUnit = String(data?.unit || '').trim();
         const unitKey = normalizeUnitKeyServer(cleanUnit);
