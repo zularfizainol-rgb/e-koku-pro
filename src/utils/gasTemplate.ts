@@ -14,7 +14,7 @@ var DB_CONFIG = {
       'id', 'reportCategory', 'type', 'unit', 'week', 'date',
       'attendance', 'participantCount', 'achievement', 'pikebm', 'kbat',
       'title', 'summary', 'impact', 'teacher', 'status',
-      'verifiedBy', 'verifiedDate', 'img1', 'img2', 'img3', 'img4', 'img5', 'img6'
+      'verifiedBy', 'verifiedDate', 'img1', 'img2', 'img3', 'img4', 'img5', 'img6', 'location'
     ],
     Takwim_Koku: ['id', 'date', 'title', 'cat', 'status', 'linkedId'],
     Silibus_Unit: ['unit', 'week', 'topic', 'skill', 'done', 'pdfUrl'],
@@ -587,6 +587,7 @@ function doGet() {
         week: String(r.week || ''),
         date: String(r.date || ''),
         attendance: String(r.attendance || ''),
+        location: r.location ? String(r.location) : undefined,
         participantCount: r.participantCount ? String(r.participantCount) : undefined,
         achievement: r.achievement ? String(r.achievement) : undefined,
         pikebm: String(r.pikebm || ''),
@@ -871,8 +872,13 @@ function doPost(e) {
         verifiedBy: '',
         verifiedDate: '',
         img1: imgs[0] || '', img2: imgs[1] || '', img3: imgs[2] || '',
-        img4: imgs[3] || '', img5: '', img6: ''
+        img4: imgs[3] || '', img5: '', img6: '',
+        location: String(data.location || '').trim()
       };
+      if (headers.indexOf('location') === -1) {
+        headers.push('location');
+        sheet.getRange(1, headers.length).setValue('location');
+      }
       sheet.appendRow(writeRowByHeaders_(headers, rowObj));
       if (rowObj.reportCategory !== 'Laporan Pertandingan / Program') {
         upsertUnitsInSheet_(ss, [{ name: rowObj.unit, type: rowObj.type }]);
@@ -916,8 +922,14 @@ function doPost(e) {
         verifiedBy: String(prevRep.verifiedBy || ''),
         verifiedDate: String(prevRep.verifiedDate || ''),
         img1: uImgs[0] || '', img2: uImgs[1] || '', img3: uImgs[2] || '',
-        img4: uImgs[3] || '', img5: '', img6: ''
+        img4: uImgs[3] || '', img5: '', img6: '',
+        location: data.location !== undefined ? String(data.location || '').trim() : String(prevRep.location || '')
       };
+      uRepHeaders = getSheetHeaders_(uRepSheet, DB_CONFIG.SHEETS.Laporan_OPR);
+      if (uRepHeaders.indexOf('location') === -1) {
+        uRepHeaders.push('location');
+        uRepSheet.getRange(1, uRepHeaders.length).setValue('location');
+      }
       uRepSheet.getRange(foundRepIdx + 2, 1, 1, uRepHeaders.length).setValues([writeRowByHeaders_(uRepHeaders, updatedRowObj)]);
       if (updatedRowObj.reportCategory !== 'Laporan Pertandingan / Program') {
         upsertUnitsInSheet_(ss, [{ name: updatedRowObj.unit, type: updatedRowObj.type }]);

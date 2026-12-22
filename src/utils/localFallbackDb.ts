@@ -370,6 +370,7 @@ export function applyStaticAction<T = Record<string, unknown>>(
       week: String(rep.week || ''),
       date: String(rep.date || ''),
       attendance: String(rep.attendance || ''),
+      location: rep.location ? String(rep.location).trim() : undefined,
       participantCount: rep.participantCount ? String(rep.participantCount) : undefined,
       achievement: rep.achievement ? String(rep.achievement) : undefined,
       pikebm: String(rep.pikebm || ''),
@@ -413,6 +414,10 @@ export function applyStaticAction<T = Record<string, unknown>>(
       week: String(rep.week ?? existing.week),
       date: String(rep.date ?? existing.date),
       attendance: String(rep.attendance ?? existing.attendance),
+      location:
+        rep.location !== undefined
+          ? String(rep.location).trim() || undefined
+          : existing.location,
       participantCount: rep.participantCount ? String(rep.participantCount) : undefined,
       achievement: rep.achievement ? String(rep.achievement) : undefined,
       pikebm: String(rep.pikebm ?? existing.pikebm),

@@ -237,6 +237,49 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   }, [data.ahli, data.kehadiran, effectiveUnits, attUnitBesar, attWeek]);
 
+  const attendanceSummary = useMemo(() => {
+    const recorded = attendanceTableRows.filter((r) => r.hasLog && r.totalHadir !== null);
+    const sum = (picker: (r: (typeof attendanceTableRows)[number]) => number | null) =>
+      recorded.reduce((acc, r) => acc + (picker(r) || 0), 0);
+
+    const t4L = sum((r) => r.t4L);
+    const t4P = sum((r) => r.t4P);
+    const t5L = sum((r) => r.t5L);
+    const t5P = sum((r) => r.t5P);
+    const t6L = sum((r) => r.t6L);
+    const t6P = sum((r) => r.t6P);
+    const totalHadir = recorded.reduce((acc, r) => acc + (r.totalHadir || 0), 0);
+    const totalAhliRecorded = recorded.reduce((acc, r) => acc + (r.totalAhli || 0), 0);
+    const totalAhliAll = attendanceTableRows.reduce((acc, r) => acc + (r.totalAhli || 0), 0);
+    const overallPct =
+      totalAhliRecorded > 0 ? Math.round((totalHadir / totalAhliRecorded) * 100) : null;
+    const bestUnit = recorded.reduce<(typeof attendanceTableRows)[number] | null>(
+      (best, cur) => {
+        if (!best) return cur;
+        return (cur.pct ?? -1) > (best.pct ?? -1) ? cur : best;
+      },
+      null
+    );
+    const needAttentionCount = recorded.filter((r) => (r.pct ?? 0) < 75).length;
+
+    return {
+      totalUnits: attendanceTableRows.length,
+      recordedUnits: recorded.length,
+      t4L,
+      t4P,
+      t5L,
+      t5P,
+      t6L,
+      t6P,
+      totalHadir,
+      totalAhliRecorded,
+      totalAhliAll,
+      overallPct,
+      bestUnit,
+      needAttentionCount,
+    };
+  }, [attendanceTableRows]);
+
   // 3. Matriks Penghantaran OPR Mingguan (Minggu 1 hingga Minggu 12)
   const oprMatrixUnits = useMemo(() => {
     return oprUnitBesar === 'Semua'
@@ -601,160 +644,367 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </section>
 
       {/* SECTION B: Analisis Kehadiran dalam Bentuk Jadual (Pilih Unit Besar, Aliran & Lelaki/Perempuan) */}
-      <section className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 print-only-sheet">
-        {/* Printable School Letterhead for Analisis Kehadiran */}
-        <PrintReportHeader
-          schoolProfile={data.schoolProfile}
-          title={`ANALISIS KEHADIRAN KOKURIKULUM (${attUnitBesar})`}
-          meta={`Minggu: ${attWeek}`}
-          className="mb-2"
-        />
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden print-only-sheet print:rounded-none print:border-0">
+        {/* Top Institutional Accent Bar (PDF / Print) */}
+        <div className="hidden print:block h-2 bg-[#0F3D5E]" />
+        <div className="hidden print:block h-1 bg-amber-500/90" />
 
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">
-              Analisis Kehadiran Mengikut Unit Besar, Aliran & Jantina (L / P)
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5 no-print">
-              Pilih Unit Besar dan minggu perjumpaan untuk menyemak bilangan murid hadir mengikut Tahun 4, Tahun 5, Tahun 6 serta Lelaki dan Perempuan.
-            </p>
-          </div>
+        <div className="p-6 space-y-4 print:p-3 print:space-y-3">
+          {/* Printable School Letterhead for Analisis Kehadiran */}
+          <PrintReportHeader
+            schoolProfile={data.schoolProfile}
+            title={`LAPORAN ANALISIS KEHADIRAN KOKURIKULUM`}
+            subtitle={`KATEGORI: ${attUnitBesar.toUpperCase()}`}
+            meta={`Pilihan Minggu: ${attWeek === 'Terkini' ? 'Perjumpaan Terkini' : attWeek} · Tarikh Cetakan: ${new Date().toLocaleDateString('ms-MY')}`}
+            className="mb-0 pb-3 border-b-2 border-[#0F3D5E]"
+          />
 
-          <div className="flex flex-wrap items-center gap-2.5 no-print">
-            <select
-              value={attWeek}
-              onChange={(e) => setAttWeek(e.target.value)}
-              className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg"
-            >
-              <option value="Terkini">Perjumpaan Terkini</option>
-              {MINGGU_OPTIONS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-
-            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {UNIT_BESAR_LIST.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setAttUnitBesar(cat)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    attUnitBesar === cat
-                      ? 'bg-[#0F172A] text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {SHORT_TAB_LABEL[cat]}
-                </button>
-              ))}
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 no-print">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Analisis Kehadiran Mengikut Unit Besar, Aliran & Jantina (L / P)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pilih Unit Besar dan minggu perjumpaan untuk menyemak bilangan murid hadir mengikut Tahun 4, Tahun 5, Tahun 6 serta Lelaki dan Perempuan.
+              </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handlePrintAnalisisKehadiran}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Cetak Analisis Kehadiran</span>
-            </button>
-          </div>
-        </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <select
+                value={attWeek}
+                onChange={(e) => setAttWeek(e.target.value)}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg"
+              >
+                <option value="Terkini">Perjumpaan Terkini</option>
+                {MINGGU_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
 
-        <div className="border border-slate-200 rounded-xl overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
-                  <th rowSpan={2} className="py-3 px-5 border-r border-slate-200/70">
-                    NAMA UNIT
-                  </th>
-                  <th rowSpan={2} className="py-3 px-4 border-r border-slate-200/70 whitespace-nowrap">
-                    MINGGU / TARIKH
-                  </th>
-                  <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-200/70">
-                    TAHUN 4 HADIR
-                  </th>
-                  <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-200/70">
-                    TAHUN 5 HADIR
-                  </th>
-                  <th colSpan={2} className="py-2 px-3 text-center border-r border-slate-200/70">
-                    TAHUN 6 HADIR
-                  </th>
-                  <th rowSpan={2} className="py-3 px-5 text-center whitespace-nowrap">
-                    JUMLAH HADIR (%)
-                  </th>
-                </tr>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold">
-                  <th className="py-2 px-3 text-center text-blue-700">L</th>
-                  <th className="py-2 px-3 text-center text-pink-600 border-r border-slate-200/70">
-                    P
-                  </th>
-                  <th className="py-2 px-3 text-center text-blue-700">L</th>
-                  <th className="py-2 px-3 text-center text-pink-600 border-r border-slate-200/70">
-                    P
-                  </th>
-                  <th className="py-2 px-3 text-center text-blue-700">L</th>
-                  <th className="py-2 px-3 text-center text-pink-600 border-r border-slate-200/70">
-                    P
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {attendanceTableRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={9} className="py-8 px-5 text-center text-xs text-slate-500">
-                      Tiada unit didaftarkan dalam kategori {attUnitBesar}.
-                    </td>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                {UNIT_BESAR_LIST.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setAttUnitBesar(cat)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      attUnitBesar === cat
+                        ? 'bg-[#0F172A] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {SHORT_TAB_LABEL[cat]}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePrintAnalisisKehadiran}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0F3D5E] hover:bg-[#0B2E47] rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak Analisis Kehadiran</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Print-only Executive Summary KPI Cards for Monitors */}
+          <div className="hidden print:grid grid-cols-4 gap-2.5 text-left">
+            <div className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">
+                Unit Direkod
+              </div>
+              <div className="text-lg font-bold font-mono-tabular text-[#0F3D5E] leading-tight mt-0.5">
+                {attendanceSummary.recordedUnits} / {attendanceSummary.totalUnits}
+              </div>
+              <div className="text-[9px] text-slate-500 mt-0.5">
+                {attendanceSummary.recordedUnits === attendanceSummary.totalUnits && attendanceSummary.totalUnits > 0
+                  ? 'Lengkap sepenuhnya'
+                  : `${attendanceSummary.totalUnits - attendanceSummary.recordedUnits} belum direkod`}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">
+                Jumlah Hadir
+              </div>
+              <div className="text-lg font-bold font-mono-tabular text-slate-900 leading-tight mt-0.5">
+                {attendanceSummary.totalHadir}{' '}
+                <span className="text-xs font-semibold text-slate-500">
+                  / {attendanceSummary.totalAhliRecorded}
+                </span>
+              </div>
+              <div className="text-[9px] text-slate-500 mt-0.5">
+                Jumlah ahli berdaftar: {attendanceSummary.totalAhliAll}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">
+                Purata Kehadiran
+              </div>
+              <div
+                className={`text-lg font-bold font-mono-tabular leading-tight mt-0.5 ${
+                  attendanceSummary.overallPct === null
+                    ? 'text-slate-400'
+                    : attendanceSummary.overallPct >= 90
+                      ? 'text-emerald-700'
+                      : attendanceSummary.overallPct >= 75
+                        ? 'text-[#0F3D5E]'
+                        : 'text-rose-700'
+                }`}
+              >
+                {attendanceSummary.overallPct !== null ? `${attendanceSummary.overallPct}%` : '—'}
+              </div>
+              <div className="text-[9px] text-slate-500 mt-0.5">
+                {attendanceSummary.overallPct === null
+                  ? 'Tiada rekod kehadiran'
+                  : attendanceSummary.overallPct >= 90
+                    ? 'Tahap: Cemerlang'
+                    : attendanceSummary.overallPct >= 75
+                      ? 'Tahap: Baik'
+                      : 'Tahap: Perlu Perhatian'}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+              <div className="text-[9.5px] font-semibold uppercase tracking-wider text-emerald-700">
+                Unit Tertinggi
+              </div>
+              <div className="text-xs font-bold text-emerald-950 leading-snug mt-0.5 truncate">
+                {attendanceSummary.bestUnit ? attendanceSummary.bestUnit.unit : '—'}
+              </div>
+              <div className="text-[10px] font-semibold font-mono-tabular text-emerald-700 mt-0.5">
+                {attendanceSummary.bestUnit && attendanceSummary.bestUnit.pct !== null
+                  ? `${attendanceSummary.bestUnit.pct}% (${attendanceSummary.bestUnit.totalHadir}/${attendanceSummary.bestUnit.totalAhli})`
+                  : 'Belum ada data'}
+              </div>
+            </div>
+          </div>
+
+          {/* Structured Analytical Table */}
+          <div className="border border-slate-200 rounded-xl overflow-hidden print:rounded-lg print:border-slate-300">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm print:text-[10.5px]">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 print:bg-[#0F3D5E] print:text-white print:text-[9.5px]">
+                    <th rowSpan={2} className="py-3 px-4 border-r border-slate-200/70 print:border-slate-500/50 text-center w-10">
+                      Bil.
+                    </th>
+                    <th rowSpan={2} className="py-3 px-4 border-r border-slate-200/70 print:border-slate-500/50">
+                      NAMA UNIT
+                    </th>
+                    <th rowSpan={2} className="py-3 px-3 border-r border-slate-200/70 print:border-slate-500/50 whitespace-nowrap">
+                      MINGGU / TARIKH
+                    </th>
+                    <th colSpan={2} className="py-2 px-2 text-center border-r border-slate-200/70 print:border-slate-500/50">
+                      TAHUN 4
+                    </th>
+                    <th colSpan={2} className="py-2 px-2 text-center border-r border-slate-200/70 print:border-slate-500/50">
+                      TAHUN 5
+                    </th>
+                    <th colSpan={2} className="py-2 px-2 text-center border-r border-slate-200/70 print:border-slate-500/50">
+                      TAHUN 6
+                    </th>
+                    <th rowSpan={2} className="py-3 px-4 text-center whitespace-nowrap min-w-[140px]">
+                      KEHADIRAN (%)
+                    </th>
                   </tr>
-                ) : (
-                  attendanceTableRows.map((row) => (
-                    <tr key={row.unit} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-5 font-semibold text-slate-900 border-r border-slate-100 whitespace-nowrap">
-                        {row.unit}
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold print:bg-slate-100 print:text-slate-800 print:text-[9.5px]">
+                    <th className="py-2 px-2.5 text-center text-blue-700 print:border-r print:border-slate-200">L</th>
+                    <th className="py-2 px-2.5 text-center text-pink-600 border-r border-slate-200/70 print:border-slate-300">P</th>
+                    <th className="py-2 px-2.5 text-center text-blue-700 print:border-r print:border-slate-200">L</th>
+                    <th className="py-2 px-2.5 text-center text-pink-600 border-r border-slate-200/70 print:border-slate-300">P</th>
+                    <th className="py-2 px-2.5 text-center text-blue-700 print:border-r print:border-slate-200">L</th>
+                    <th className="py-2 px-2.5 text-center text-pink-600 border-r border-slate-200/70 print:border-slate-300">P</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 print:divide-slate-200">
+                  {attendanceTableRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-8 px-5 text-center text-xs text-slate-500">
+                        Tiada unit didaftarkan dalam kategori {attUnitBesar}.
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-slate-600 border-r border-slate-100 whitespace-nowrap font-mono-tabular">
-                        {row.hasLog ? (
-                          <>
-                            <span className="font-sans font-medium text-slate-800">
-                              {row.weekLabel}
-                            </span>
-                            <span className="text-slate-400"> · {row.dateLabel}</span>
-                          </>
-                        ) : (
-                          <span className="text-slate-400 font-sans">Belum direkod</span>
-                        )}
+                    </tr>
+                  ) : (
+                    attendanceTableRows.map((row, idx) => {
+                      const pctVal = row.pct ?? 0;
+                      const barColor =
+                        pctVal >= 90
+                          ? 'bg-emerald-600'
+                          : pctVal >= 75
+                            ? 'bg-[#0F3D5E]'
+                            : 'bg-rose-600';
+                      const pctTextColor =
+                        pctVal >= 90
+                          ? 'text-emerald-700'
+                          : pctVal >= 75
+                            ? 'text-[#0F3D5E]'
+                            : 'text-rose-700';
+
+                      return (
+                        <tr
+                          key={row.unit}
+                          className={`hover:bg-slate-50/70 ${idx % 2 === 1 ? 'print:bg-slate-50/60' : 'bg-white'}`}
+                        >
+                          <td className="py-3 px-3 text-center font-mono-tabular text-xs text-slate-500 border-r border-slate-100 print:border-slate-200">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3 px-4 font-semibold text-slate-900 border-r border-slate-100 print:border-slate-200 whitespace-nowrap">
+                            {row.unit}
+                          </td>
+                          <td className="py-3 px-3 text-xs text-slate-600 border-r border-slate-100 print:border-slate-200 whitespace-nowrap font-mono-tabular">
+                            {row.hasLog ? (
+                              <>
+                                <span className="font-sans font-medium text-slate-800">
+                                  {row.weekLabel}
+                                </span>
+                                <span className="text-slate-400"> · {row.dateLabel}</span>
+                              </>
+                            ) : (
+                              <span className="text-slate-400 font-sans italic">Belum direkod</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-2.5 text-center font-mono-tabular font-semibold text-blue-700 print:border-r print:border-slate-100">
+                            {row.t4L !== null ? row.t4L : '—'}
+                          </td>
+                          <td className="py-3 px-2.5 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100 print:border-slate-200">
+                            {row.t4P !== null ? row.t4P : '—'}
+                          </td>
+                          <td className="py-3 px-2.5 text-center font-mono-tabular font-semibold text-blue-700 print:border-r print:border-slate-100">
+                            {row.t5L !== null ? row.t5L : '—'}
+                          </td>
+                          <td className="py-3 px-2.5 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100 print:border-slate-200">
+                            {row.t5P !== null ? row.t5P : '—'}
+                          </td>
+                          <td className="py-3 px-2.5 text-center font-mono-tabular font-semibold text-blue-700 print:border-r print:border-slate-100">
+                            {row.t6L !== null ? row.t6L : '—'}
+                          </td>
+                          <td className="py-3 px-2.5 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100 print:border-slate-200">
+                            {row.t6P !== null ? row.t6P : '—'}
+                          </td>
+                          <td className="py-3 px-4">
+                            {row.hasLog && row.totalHadir !== null ? (
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-xs font-mono-tabular print:text-[10px]">
+                                  <span className="font-semibold text-slate-900">
+                                    {row.totalHadir} / {row.totalAhli}
+                                  </span>
+                                  <span className={`font-bold ${pctTextColor}`}>
+                                    {row.pct}%
+                                  </span>
+                                </div>
+                                <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full ${barColor}`}
+                                    style={{ width: `${Math.min(100, Math.max(0, pctVal))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="text-center text-xs text-slate-400">—</div>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+                {attendanceTableRows.length > 0 && (
+                  <tfoot>
+                    <tr className="bg-slate-100/90 border-t-2 border-slate-300 text-xs font-bold text-slate-900 print:text-[10px]">
+                      <td colSpan={3} className="py-2.5 px-4 uppercase tracking-wide border-r border-slate-200">
+                        Jumlah Keseluruhan ({attendanceSummary.recordedUnits} Unit Direkod)
                       </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                        {row.t4L !== null ? row.t4L : '—'}
+                      <td className="py-2.5 px-2.5 text-center font-mono-tabular text-blue-800 print:border-r print:border-slate-200">
+                        {attendanceSummary.recordedUnits > 0 ? attendanceSummary.t4L : '—'}
                       </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                        {row.t4P !== null ? row.t4P : '—'}
+                      <td className="py-2.5 px-2.5 text-center font-mono-tabular text-pink-700 border-r border-slate-200">
+                        {attendanceSummary.recordedUnits > 0 ? attendanceSummary.t4P : '—'}
                       </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                        {row.t5L !== null ? row.t5L : '—'}
+                      <td className="py-2.5 px-2.5 text-center font-mono-tabular text-blue-800 print:border-r print:border-slate-200">
+                        {attendanceSummary.recordedUnits > 0 ? attendanceSummary.t5L : '—'}
                       </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                        {row.t5P !== null ? row.t5P : '—'}
+                      <td className="py-2.5 px-2.5 text-center font-mono-tabular text-pink-700 border-r border-slate-200">
+                        {attendanceSummary.recordedUnits > 0 ? attendanceSummary.t5P : '—'}
                       </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-blue-700">
-                        {row.t6L !== null ? row.t6L : '—'}
+                      <td className="py-2.5 px-2.5 text-center font-mono-tabular text-blue-800 print:border-r print:border-slate-200">
+                        {attendanceSummary.recordedUnits > 0 ? attendanceSummary.t6L : '—'}
                       </td>
-                      <td className="py-3.5 px-3 text-center font-mono-tabular font-semibold text-pink-600 border-r border-slate-100">
-                        {row.t6P !== null ? row.t6P : '—'}
+                      <td className="py-2.5 px-2.5 text-center font-mono-tabular text-pink-700 border-r border-slate-200">
+                        {attendanceSummary.recordedUnits > 0 ? attendanceSummary.t6P : '—'}
                       </td>
-                      <td className="py-3.5 px-5 text-center font-mono-tabular font-bold text-slate-900 whitespace-nowrap">
-                        {row.hasLog && row.totalHadir !== null
-                          ? `${row.totalHadir} / ${row.totalAhli} (${row.pct}%)`
+                      <td className="py-2.5 px-4 text-center font-mono-tabular whitespace-nowrap">
+                        {attendanceSummary.overallPct !== null
+                          ? `${attendanceSummary.totalHadir} / ${attendanceSummary.totalAhliRecorded} (${attendanceSummary.overallPct}%)`
                           : '—'}
                       </td>
                     </tr>
-                  ))
+                  </tfoot>
                 )}
-              </tbody>
-            </table>
+              </table>
+            </div>
           </div>
+
+          {/* Performance Legend & Monitor Notes */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1 print:text-[9.5px]">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-semibold text-slate-700">Petunjuk Prestasi:</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
+                <span>Cemerlang (≥ 90%)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#0F3D5E] inline-block" />
+                <span>Baik (75% – 89%)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600 inline-block" />
+                <span>Perlu Perhatian (&lt; 75%)</span>
+              </span>
+            </div>
+            {attendanceSummary.needAttentionCount > 0 && (
+              <span className="font-semibold text-rose-700">
+                {attendanceSummary.needAttentionCount} unit memerlukan tindakan susulan (&lt; 75%)
+              </span>
+            )}
+          </div>
+
+          {/* Formal Signature Block for PDF / Pemantau */}
+          <div className="hidden print:grid grid-cols-2 gap-6 pt-6 break-inside-avoid">
+            <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/50">
+              <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">
+                Disediakan oleh
+              </p>
+              <div className="h-9 border-b border-dashed border-slate-300 mt-1.5 mb-2" />
+              <p className="text-xs font-bold text-slate-900">
+                Setiausaha Kokurikulum
+              </p>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                Tarikh: ..............................
+              </p>
+            </div>
+            <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/50">
+              <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">
+                Disemak &amp; Disahkan oleh
+              </p>
+              <div className="h-9 border-b border-dashed border-slate-300 mt-1.5 mb-2" />
+              <p className="text-xs font-bold text-slate-900">
+                GPK Kokurikulum / Guru Besar
+              </p>
+              <p className="text-[10px] text-slate-500 mt-0.5">
+                Tarikh: ..............................
+              </p>
+            </div>
+          </div>
+
+          <footer className="hidden print:flex items-center justify-between pt-2 border-t border-slate-200 text-[8.5px] text-slate-400 font-mono-tabular">
+            <span>Sistem e-Koku Pro 2026 · {data.schoolProfile?.schoolCode || ''}</span>
+            <span>Laporan Rasmi Analisis Kehadiran Kokurikulum</span>
+          </footer>
         </div>
       </section>
 

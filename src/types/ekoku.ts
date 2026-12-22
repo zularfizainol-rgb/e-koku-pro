@@ -28,6 +28,7 @@ export interface LaporanOPR {
   week: string;
   date: string;
   attendance: string;
+  location?: string;
   participantCount?: string;
   achievement?: string;
   pikebm: string;

@@ -90,6 +90,7 @@ export function applyDatasetMutation(
       week: String(data.week || ''),
       date: String(data.date || ''),
       attendance: String(data.attendance || '-'),
+      location: data.location ? String(data.location).trim() : undefined,
       participantCount: data.participantCount ? String(data.participantCount) : undefined,
       achievement: data.achievement ? String(data.achievement) : undefined,
       pikebm: String(data.pikebm || '-'),
@@ -138,6 +139,10 @@ export function applyDatasetMutation(
         week: String(data.week ?? r.week),
         date: String(data.date ?? r.date),
         attendance: String(data.attendance ?? r.attendance ?? '-'),
+        location:
+          data.location !== undefined
+            ? String(data.location).trim() || undefined
+            : r.location,
         participantCount: data.participantCount ? String(data.participantCount) : undefined,
         achievement: data.achievement ? String(data.achievement) : undefined,
         pikebm: String(data.pikebm ?? r.pikebm ?? '-'),

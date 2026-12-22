@@ -162,6 +162,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [pikebm, setPikebm] = useState(PIKEBM_OPTIONS[0]);
   const [kbat, setKbat] = useState(KBAT_OPTIONS[0]);
   const [title, setTitle] = useState('');
+  const [location, setLocation] = useState('');
   const [participantCount, setParticipantCount] = useState('');
   const [achievement, setAchievement] = useState(PENCAPAIAN_OPTIONS[0]);
   const [summary, setSummary] = useState('');
@@ -227,6 +228,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setPikebm(PIKEBM_OPTIONS[0]);
     setKbat(KBAT_OPTIONS[0]);
     setTitle('');
+    setLocation('');
     setParticipantCount('');
     setAchievement(PENCAPAIAN_OPTIONS[0]);
     setSummary('');
@@ -313,6 +315,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         : KBAT_OPTIONS[0]
     );
     setTitle(rep.title || '');
+    setLocation(rep.location || '');
     setParticipantCount(rep.participantCount || '');
     setAchievement(
       rep.achievement && PENCAPAIAN_OPTIONS.includes(rep.achievement)
@@ -507,6 +510,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       week,
       date,
       attendance: isWeeklyReport ? buildFormattedAttendance() : '-',
+      location: isWeeklyReport ? location.trim() || undefined : undefined,
       participantCount: isCompetitionReport ? participantCount.trim() : undefined,
       achievement: isCompetitionReport ? achievement : undefined,
       pikebm: isWeeklyReport ? pikebm : '-',
@@ -1569,18 +1573,43 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </div>
 
                 {isWeeklyReport && (
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">
-                      Tajuk Aktiviti / Perjumpaan
-                    </label>
-                    <input
-                      type="text"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      placeholder="cth: Latihan Kawad Kaki, Ikatan Buku Sila & Permainan Pengukuhan"
-                      required
-                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                    <div className="sm:col-span-7">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Tajuk Aktiviti / Perjumpaan
+                      </label>
+                      <input
+                        type="text"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
+                        placeholder="cth: Latihan Kawad Kaki, Ikatan Buku Sila & Permainan Pengukuhan"
+                        required
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div className="sm:col-span-5">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Tempat Perjumpaan
+                      </label>
+                      <input
+                        type="text"
+                        list="opr-location-suggestions"
+                        value={location}
+                        onChange={(e) => setLocation(e.target.value)}
+                        placeholder="cth: Padang Sekolah, Dewan Terbuka..."
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      />
+                      <datalist id="opr-location-suggestions">
+                        <option value="Padang Sekolah" />
+                        <option value="Dewan Terbuka" />
+                        <option value="Dataran Perhimpunan" />
+                        <option value="Gelanggang Serbaguna" />
+                        <option value="Makmal Komputer" />
+                        <option value="Bilik Darjah" />
+                        <option value="Bilik PSV" />
+                        <option value="Kantin Sekolah" />
+                      </datalist>
+                    </div>
                   </div>
                 )}
 

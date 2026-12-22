@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar, CheckCircle2, Clock, ShieldCheck, Award, Users } from 'lucide-react';
+import { Calendar, CheckCircle2, Clock, MapPin, ShieldCheck, Award, Users } from 'lucide-react';
 import { LaporanOPR, SchoolProfile } from '../types/ekoku';
 import { ImageWithFallback } from './ImageWithFallback';
 import { PrintReportHeader } from './PrintReportHeader';
@@ -211,10 +211,10 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
             </div>
           )}
 
-          {/* Secondary Weekly Strip: Kehadiran, PIKeBM, KBAT */}
+          {/* Secondary Weekly Strip: Kehadiran, Tempat Perjumpaan, PIKeBM, KBAT */}
           {isWeekly && (
-            <div className="grid grid-cols-1 sm:grid-cols-12 border-t border-slate-200 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs bg-slate-50/70 print:text-[10.5px]">
-              <div className="sm:col-span-5 p-3 print:p-2">
+            <div className="grid grid-cols-1 sm:grid-cols-12 border-t border-slate-200 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 text-xs bg-slate-50/70 print:grid-cols-12 print:text-[10px]">
+              <div className="sm:col-span-4 print:col-span-4 p-3 print:p-2">
                 <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-0.5">
                   Kehadiran Murid (Aliran 4 / 5 / 6)
                 </span>
@@ -222,13 +222,22 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
                   {report.attendance || 'Direkodkan'}
                 </span>
               </div>
-              <div className="sm:col-span-4 p-3 print:p-2">
+              <div className="sm:col-span-3 print:col-span-3 p-3 print:p-2">
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-0.5">
+                  Tempat Perjumpaan
+                </span>
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-900">
+                  <MapPin className="w-3 h-3 text-[#0F3D5E] shrink-0" />
+                  <span>{report.location || '-'}</span>
+                </span>
+              </div>
+              <div className="sm:col-span-3 print:col-span-3 p-3 print:p-2">
                 <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-0.5">
                   Sisipan PIKeBM
                 </span>
                 <span className="font-semibold text-slate-900">{report.pikebm || '-'}</span>
               </div>
-              <div className="sm:col-span-3 p-3 print:p-2">
+              <div className="sm:col-span-2 print:col-span-2 p-3 print:p-2">
                 <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-0.5">
                   Elemen KBAT
                 </span>
