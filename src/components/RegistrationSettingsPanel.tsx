@@ -28,7 +28,12 @@ import {
   isDefaultSchoolName,
   postEkokuAction,
 } from '../services/ekokuApi';
-import { isPendingUnit, normalizeStudentIc, normalizeUnitKey } from '../utils/unitCatalog';
+import {
+  isPendingUnit,
+  normalizeStudentIc,
+  normalizeTahunLabel,
+  normalizeUnitKey,
+} from '../utils/unitCatalog';
 
 interface RegistrationSettingsPanelProps {
   ahli: AhliJawatan[];
@@ -89,29 +94,63 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
     setUnitRules(registrationSettings.unitRules || {});
   }, [registrationSettings]);
 
-  // Count unique enrolled students per unit (total, L, P), ignoring pending placeholders
-  const enrolledCountByUnit = useMemo(() => {
-    const sets = new Map<string, { all: Set<string>; L: Set<string>; P: Set<string> }>();
+  const targetStreamLabel = allowedStreams.length > 0 ? allowedStreams.join(', ') : 'Tahun 4';
+  const targetStreamShort =
+    allowedStreams.length === 1
+      ? allowedStreams[0]
+      : allowedStreams.length > 1
+        ? `${allowedStreams.length} Aliran`
+        : 'Tahun 4';
+
+  // Count unique enrolled students per unit:
+  // - all: ALL years (reference/guide only)
+  // - target: ONLY allowedStreams (default Tahun 4), used for quota enforcement & remaining seats
+  const { enrolledAllByUnit, enrolledTargetByUnit } = useMemo(() => {
+    const allowedSet = new Set(allowedStreams.map((s) => s.trim().toLowerCase()));
+    const allSets = new Map<string, { all: Set<string>; L: Set<string>; P: Set<string> }>();
+    const targetSets = new Map<string, { all: Set<string>; L: Set<string>; P: Set<string> }>();
+
     for (const a of ahli) {
       if (isPendingUnit(a.unit)) continue;
       const uKey = normalizeUnitKey(a.unit);
       if (!uKey) continue;
       const sid = (normalizeStudentIc(a.noIc) || normalizeStudentIc(a.studentId)).toLowerCase();
       if (!sid) continue;
-      let bucket = sets.get(uKey);
-      if (!bucket) {
-        bucket = { all: new Set<string>(), L: new Set<string>(), P: new Set<string>() };
-        sets.set(uKey, bucket);
-      }
-      bucket.all.add(sid);
       const g = resolveJantina(a.name, a.jantina);
-      if (g === 'P') bucket.P.add(sid);
-      else bucket.L.add(sid);
+
+      let allBucket = allSets.get(uKey);
+      if (!allBucket) {
+        allBucket = { all: new Set<string>(), L: new Set<string>(), P: new Set<string>() };
+        allSets.set(uKey, allBucket);
+      }
+      allBucket.all.add(sid);
+      if (g === 'P') allBucket.P.add(sid);
+      else allBucket.L.add(sid);
+
+      const aTahun = normalizeTahunLabel(a.tahun, a.kelas).trim().toLowerCase();
+      if (allowedSet.size === 0 || allowedSet.has(aTahun)) {
+        let tBucket = targetSets.get(uKey);
+        if (!tBucket) {
+          tBucket = { all: new Set<string>(), L: new Set<string>(), P: new Set<string>() };
+          targetSets.set(uKey, tBucket);
+        }
+        tBucket.all.add(sid);
+        if (g === 'P') tBucket.P.add(sid);
+        else tBucket.L.add(sid);
+      }
     }
-    const counts = new Map<string, { total: number; L: number; P: number }>();
-    sets.forEach((b, k) => counts.set(k, { total: b.all.size, L: b.L.size, P: b.P.size }));
-    return counts;
-  }, [ahli]);
+
+    const toCounts = (src: Map<string, { all: Set<string>; L: Set<string>; P: Set<string> }>) => {
+      const counts = new Map<string, { total: number; L: number; P: number }>();
+      src.forEach((b, k) => counts.set(k, { total: b.all.size, L: b.L.size, P: b.P.size }));
+      return counts;
+    };
+
+    return {
+      enrolledAllByUnit: toCounts(allSets),
+      enrolledTargetByUnit: toCounts(targetSets),
+    };
+  }, [ahli, allowedStreams]);
 
   const pendingStudentCount = useMemo(() => {
     const ids = new Set<string>();
@@ -491,10 +530,10 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
         <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
-              Senarai Unit &amp; Had Kuota Pendaftaran
+              Senarai Unit &amp; Had Kuota Agihan ({targetStreamLabel})
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Tandakan unit yang <strong>boleh didaftarkan</strong> dan tetapkan kuota <strong>Lelaki (L)</strong>, <strong>Perempuan (P)</strong> serta <strong>Jumlah</strong> (letak <strong>0</strong> jika tiada had).
+              Kuota <strong>L / P / Jumlah</strong> hanya dikira untuk murid <strong>{targetStreamLabel}</strong> sahaja (letak <strong>0</strong> jika tiada had). Lajur <strong>Semasa (Rujukan)</strong> memaparkan jumlah semua tahun sebagai panduan agihan.
             </p>
           </div>
 
@@ -581,32 +620,51 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 bg-slate-50/40 text-slate-500 font-semibold">
-                          <th className="py-2.5 px-6 w-[25%]">Nama Unit</th>
-                          <th className="py-2.5 px-3 text-center w-[10%]">Buka?</th>
-                          <th className="py-2.5 px-3 text-center w-[13%]">Semasa (L / P)</th>
-                          <th className="py-2.5 px-2 text-center w-[10%]">Kuota L</th>
-                          <th className="py-2.5 px-2 text-center w-[10%]">Kuota P</th>
-                          <th className="py-2.5 px-2 text-center w-[10%]">Jumlah</th>
-                          <th className="py-2.5 px-6 text-right w-[22%]">Status Baki</th>
+                          <th className="py-2.5 px-6 w-[22%]">Nama Unit</th>
+                          <th className="py-2.5 px-2 text-center w-[9%]">Buka?</th>
+                          <th className="py-2.5 px-2 text-center w-[12%]">
+                            <span className="block">Semasa</span>
+                            <span className="text-[10px] font-normal text-slate-400">
+                              Rujukan semua
+                            </span>
+                          </th>
+                          <th className="py-2.5 px-2 text-center w-[12%] text-[#0F3D5E]">
+                            <span className="block">Agihan</span>
+                            <span className="text-[10px] font-normal text-sky-700">
+                              {targetStreamShort}
+                            </span>
+                          </th>
+                          <th className="py-2.5 px-2 text-center w-[8%]">Kuota L</th>
+                          <th className="py-2.5 px-2 text-center w-[8%]">Kuota P</th>
+                          <th className="py-2.5 px-2 text-center w-[8%]">Jumlah</th>
+                          <th className="py-2.5 px-6 text-right w-[21%]">
+                            Baki {targetStreamShort}
+                          </th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {catUnits.map((u) => {
                           const rule = getRule(u.name);
-                          const stats = enrolledCountByUnit.get(normalizeUnitKey(u.name)) || {
+                          const uKey = normalizeUnitKey(u.name);
+                          const allStats = enrolledAllByUnit.get(uKey) || {
+                            total: 0,
+                            L: 0,
+                            P: 0,
+                          };
+                          const targetStats = enrolledTargetByUnit.get(uKey) || {
                             total: 0,
                             L: 0,
                             P: 0,
                           };
                           const qL = Number(rule.quotaL || 0);
                           const qP = Number(rule.quotaP || 0);
-                          const isFullTotal = rule.quota > 0 && stats.total >= rule.quota;
-                          const isFullL = qL > 0 && stats.L >= qL;
-                          const isFullP = qP > 0 && stats.P >= qP;
+                          const isFullTotal = rule.quota > 0 && targetStats.total >= rule.quota;
+                          const isFullL = qL > 0 && targetStats.L >= qL;
+                          const isFullP = qP > 0 && targetStats.P >= qP;
                           const remTotal =
-                            rule.quota > 0 ? Math.max(0, rule.quota - stats.total) : null;
-                          const remL = qL > 0 ? Math.max(0, qL - stats.L) : null;
-                          const remP = qP > 0 ? Math.max(0, qP - stats.P) : null;
+                            rule.quota > 0 ? Math.max(0, rule.quota - targetStats.total) : null;
+                          const remL = qL > 0 ? Math.max(0, qL - targetStats.L) : null;
+                          const remP = qP > 0 ? Math.max(0, qP - targetStats.P) : null;
                           return (
                             <tr
                               key={u.name}
@@ -619,7 +677,7 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                               <td className="py-2.5 px-6 font-semibold text-slate-900">
                                 {u.name}
                               </td>
-                              <td className="py-2.5 px-3 text-center">
+                              <td className="py-2.5 px-2 text-center">
                                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
                                   <input
                                     type="checkbox"
@@ -638,12 +696,20 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                   </span>
                                 </label>
                               </td>
-                              <td className="py-2.5 px-3 text-center font-mono-tabular">
-                                <span className="font-semibold text-slate-800 block">
-                                  {stats.total}
+                              <td className="py-2.5 px-2 text-center font-mono-tabular bg-slate-50/50">
+                                <span className="font-semibold text-slate-600 block">
+                                  {allStats.total}
                                 </span>
-                                <span className="text-[11px] text-slate-500">
-                                  L: {stats.L} · P: {stats.P}
+                                <span className="text-[11px] text-slate-400">
+                                  L:{allStats.L} · P:{allStats.P}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-2 text-center font-mono-tabular">
+                                <span className="font-bold text-[#0F3D5E] block">
+                                  {targetStats.total}
+                                </span>
+                                <span className="text-[11px] text-slate-600">
+                                  L:{targetStats.L} · P:{targetStats.P}
                                 </span>
                               </td>
                               <td className="py-2.5 px-2 text-center">
@@ -654,8 +720,8 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                   onChange={(e) =>
                                     updateRule(u.name, { quotaL: Number(e.target.value) })
                                   }
-                                  aria-label={`Kuota lelaki ${u.name}`}
-                                  className="w-16 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
+                                  aria-label={`Kuota lelaki ${targetStreamShort} ${u.name}`}
+                                  className="w-14 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
                                 />
                               </td>
                               <td className="py-2.5 px-2 text-center">
@@ -666,8 +732,8 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                   onChange={(e) =>
                                     updateRule(u.name, { quotaP: Number(e.target.value) })
                                   }
-                                  aria-label={`Kuota perempuan ${u.name}`}
-                                  className="w-16 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
+                                  aria-label={`Kuota perempuan ${targetStreamShort} ${u.name}`}
+                                  className="w-14 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
                                 />
                               </td>
                               <td className="py-2.5 px-2 text-center">
@@ -678,8 +744,8 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                   onChange={(e) =>
                                     updateRule(u.name, { quota: Number(e.target.value) })
                                   }
-                                  aria-label={`Kuota jumlah ${u.name}`}
-                                  className="w-16 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
+                                  aria-label={`Kuota jumlah ${targetStreamShort} ${u.name}`}
+                                  className="w-14 px-1.5 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
                                 />
                               </td>
                               <td className="py-2.5 px-6 text-right font-mono-tabular">
@@ -696,11 +762,11 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                         </span>
                                       ) : isFullTotal ? (
                                         <span className="text-rose-700">
-                                          Penuh ({stats.total}/{rule.quota})
+                                          Penuh ({targetStats.total}/{rule.quota})
                                         </span>
                                       ) : (
                                         <span className="text-emerald-700">
-                                          Baki {remTotal} ({stats.total}/{rule.quota})
+                                          Baki {remTotal} ({targetStats.total}/{rule.quota})
                                         </span>
                                       )}
                                     </div>
@@ -712,7 +778,7 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                               isFullL ? 'text-rose-600 font-semibold' : 'text-slate-600'
                                             }
                                           >
-                                            L: {isFullL ? `Penuh (${stats.L}/${qL})` : `Baki ${remL}`}
+                                            L: {isFullL ? `Penuh (${targetStats.L}/${qL})` : `Baki ${remL}`}
                                           </span>
                                         )}
                                         {qP > 0 && (
@@ -721,7 +787,7 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                                               isFullP ? 'text-rose-600 font-semibold' : 'text-slate-600'
                                             }
                                           >
-                                            P: {isFullP ? `Penuh (${stats.P}/${qP})` : `Baki ${remP}`}
+                                            P: {isFullP ? `Penuh (${targetStats.P}/${qP})` : `Baki ${remP}`}
                                           </span>
                                         )}
                                       </div>

@@ -1735,6 +1735,7 @@ function doPost(e) {
         if (!rule || !rule.enabled) {
           return jsonOut_({ status: 'error', message: 'Unit "' + cUnit + '" tidak dibuka untuk pendaftaran.' });
         }
+        var streamLabel = allowedList.length > 0 ? allowedList.join(', ') : 'Tahun 4';
         var sGender = resolveJantinaGas_(baseS.name, baseS.jantina);
         var enrolledSet = {};
         var enrolledLSet = {};
@@ -1744,6 +1745,11 @@ function doPost(e) {
         var enrolledPCount = 0;
         for (var ai = 0; ai < currentAhli.length; ai++) {
           if (normalizeUnitKeyGas_(currentAhli[ai].unit) !== cUk) continue;
+          var aTahunG = normalizeTahunGas_(currentAhli[ai].tahun, currentAhli[ai].kelas).trim().toLowerCase();
+          var inTargetStream = allowedList.length === 0 || allowedList.some(function (st) {
+            return String(st || '').trim().toLowerCase() === aTahunG;
+          });
+          if (!inTargetStream) continue;
           var eId = (cleanIdOrIcGas_(currentAhli[ai].noIc) || cleanIdOrIcGas_(currentAhli[ai].studentId)).toLowerCase();
           if (!eId || eId === canonKey || enrolledSet[eId]) continue;
           enrolledSet[eId] = true;
@@ -1759,15 +1765,15 @@ function doPost(e) {
         }
         var qLim = Number(rule.quota || 0);
         if (qLim > 0 && enrolledCount >= qLim) {
-          return jsonOut_({ status: 'error', message: 'Maaf, kuota unit "' + cUnit + '" telah penuh (' + enrolledCount + '/' + qLim + '). Sila pilih unit lain.' });
+          return jsonOut_({ status: 'error', message: 'Maaf, kuota ' + streamLabel + ' bagi unit "' + cUnit + '" telah penuh (' + enrolledCount + '/' + qLim + '). Sila pilih unit lain.' });
         }
         var qLLim = Number(rule.quotaL || 0);
         var qPLim = Number(rule.quotaP || 0);
         if (sGender === 'L' && qLLim > 0 && enrolledLCount >= qLLim) {
-          return jsonOut_({ status: 'error', message: 'Maaf, kuota Lelaki bagi unit "' + cUnit + '" telah penuh (' + enrolledLCount + '/' + qLLim + '). Sila pilih unit lain.' });
+          return jsonOut_({ status: 'error', message: 'Maaf, kuota Lelaki ' + streamLabel + ' bagi unit "' + cUnit + '" telah penuh (' + enrolledLCount + '/' + qLLim + '). Sila pilih unit lain.' });
         }
         if (sGender === 'P' && qPLim > 0 && enrolledPCount >= qPLim) {
-          return jsonOut_({ status: 'error', message: 'Maaf, kuota Perempuan bagi unit "' + cUnit + '" telah penuh (' + enrolledPCount + '/' + qPLim + '). Sila pilih unit lain.' });
+          return jsonOut_({ status: 'error', message: 'Maaf, kuota Perempuan ' + streamLabel + ' bagi unit "' + cUnit + '" telah penuh (' + enrolledPCount + '/' + qPLim + '). Sila pilih unit lain.' });
         }
         desired.push({ kategori: cKat, unitName: cUnit, unitKey: cUk });
       }

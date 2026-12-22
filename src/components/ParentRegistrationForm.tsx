@@ -177,12 +177,18 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
     return Array.from(map.values());
   }, [ahli, units]);
 
-  // Live enrolled count per unit (total, L, P) excluding current matched student
+  const targetStreamLabel =
+    settings.allowedStreams.length > 0 ? settings.allowedStreams.join(', ') : 'Tahun 4';
+
+  // Live enrolled count per unit (total, L, P) strictly for target registration stream(s) (default Tahun 4)
   const enrolledCountByUnit = useMemo(() => {
+    const allowedSet = new Set(settings.allowedStreams.map((s) => s.trim().toLowerCase()));
     const sets = new Map<string, { all: Set<string>; L: Set<string>; P: Set<string> }>();
     const currentKey = student ? normalizeIcCmp(student.noIc || student.studentId) : '';
     for (const a of ahli) {
       if (isPendingUnit(a.unit)) continue;
+      const aTahun = normalizeTahunLabel(a.tahun, a.kelas).trim().toLowerCase();
+      if (allowedSet.size > 0 && !allowedSet.has(aTahun)) continue;
       const uk = normalizeUnitKey(a.unit);
       if (!uk) continue;
       const aid = normalizeIcCmp(a.noIc || a.studentId);
@@ -200,7 +206,7 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
     const counts = new Map<string, { total: number; L: number; P: number }>();
     sets.forEach((b, k) => counts.set(k, { total: b.all.size, L: b.L.size, P: b.P.size }));
     return counts;
-  }, [ahli, student]);
+  }, [ahli, student, settings.allowedStreams]);
 
   const studentGender: 'L' | 'P' = student?.jantina === 'P' ? 'P' : 'L';
 
@@ -558,11 +564,11 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
       if (selectedOpt.genderQuota > 0) {
         progressPct = Math.round((selectedOpt.genderCurrent / selectedOpt.genderQuota) * 100);
         const remG = Math.max(0, selectedOpt.genderQuota - selectedOpt.genderCurrent);
-        progressCaption = `Kuota ${gLabel}: ${selectedOpt.genderCurrent}/${selectedOpt.genderQuota} · Baki ${remG} tempat`;
+        progressCaption = `Kuota ${targetStreamLabel} (${gLabel}): ${selectedOpt.genderCurrent}/${selectedOpt.genderQuota} · Baki ${remG} tempat`;
       } else if (selectedOpt.quota > 0) {
         progressPct = Math.round((selectedOpt.current / selectedOpt.quota) * 100);
         const remT = Math.max(0, selectedOpt.quota - selectedOpt.current);
-        progressCaption = `Jumlah: ${selectedOpt.current}/${selectedOpt.quota} · Baki ${remT} tempat`;
+        progressCaption = `Kuota ${targetStreamLabel}: ${selectedOpt.current}/${selectedOpt.quota} · Baki ${remT} tempat`;
       }
     }
 

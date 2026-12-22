@@ -786,12 +786,15 @@ export function applyStaticAction<T = Record<string, unknown>>(
           message: `Unit "${unitName}" tidak dibuka untuk pendaftaran.`,
         } as { status: string; message?: string } & T;
       }
+      const streamLabel = settings.allowedStreams.length > 0 ? settings.allowedStreams.join(', ') : 'Tahun 4';
       const studentGender = resolveJantina(baseStudent.name, baseStudent.jantina);
       const enrolledIds = new Set<string>();
       const enrolledL = new Set<string>();
       const enrolledP = new Set<string>();
       for (const a of db.ahli) {
         if (normalizeUnitKey(a.unit) !== unitKey) continue;
+        const aTahun = normalizeTahunLabel(a.tahun, a.kelas).trim().toLowerCase();
+        if (allowedSet.size > 0 && !allowedSet.has(aTahun)) continue;
         const aid = (normalizeStudentIc(a.noIc) || normalizeStudentIc(a.studentId)).toLowerCase();
         if (!aid || aid === canonicalKey) continue;
         enrolledIds.add(aid);
@@ -802,7 +805,7 @@ export function applyStaticAction<T = Record<string, unknown>>(
       if (rule.quota > 0 && enrolledIds.size >= rule.quota) {
         return {
           status: 'error',
-          message: `Maaf, kuota unit "${unitName}" telah penuh (${enrolledIds.size}/${rule.quota}). Sila pilih unit lain.`,
+          message: `Maaf, kuota ${streamLabel} bagi unit "${unitName}" telah penuh (${enrolledIds.size}/${rule.quota}). Sila pilih unit lain.`,
         } as unknown as { status: string; message?: string } & T;
       }
       const qL = Number(rule.quotaL || 0);
@@ -810,13 +813,13 @@ export function applyStaticAction<T = Record<string, unknown>>(
       if (studentGender === 'L' && qL > 0 && enrolledL.size >= qL) {
         return {
           status: 'error',
-          message: `Maaf, kuota Lelaki bagi unit "${unitName}" telah penuh (${enrolledL.size}/${qL}). Sila pilih unit lain.`,
+          message: `Maaf, kuota Lelaki ${streamLabel} bagi unit "${unitName}" telah penuh (${enrolledL.size}/${qL}). Sila pilih unit lain.`,
         } as unknown as { status: string; message?: string } & T;
       }
       if (studentGender === 'P' && qP > 0 && enrolledP.size >= qP) {
         return {
           status: 'error',
-          message: `Maaf, kuota Perempuan bagi unit "${unitName}" telah penuh (${enrolledP.size}/${qP}). Sila pilih unit lain.`,
+          message: `Maaf, kuota Perempuan ${streamLabel} bagi unit "${unitName}" telah penuh (${enrolledP.size}/${qP}). Sila pilih unit lain.`,
         } as unknown as { status: string; message?: string } & T;
       }
       desired.push({ kategori, unitName, unitKey });

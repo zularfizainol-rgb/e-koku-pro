@@ -1156,13 +1156,16 @@ async function startServer() {
             });
             return;
           }
-          // Count current distinct students in unit (total, L, P) excluding current student
+          // Count current distinct students in unit for the target registration stream(s) only (e.g. Tahun 4)
+          const streamLabel = settings.allowedStreams.length > 0 ? settings.allowedStreams.join(', ') : 'Tahun 4';
           const studentGender = resolveJantinaServer(baseStudent.name, baseStudent.jantina);
           const enrolledIds = new Set<string>();
           const enrolledL = new Set<string>();
           const enrolledP = new Set<string>();
           for (const a of db.ahli) {
             if (normalizeUnitKeyServer(a.unit) !== unitKey) continue;
+            const aTahun = normalizeTahunServer(a.tahun, a.kelas).trim().toLowerCase();
+            if (allowedSet.size > 0 && !allowedSet.has(aTahun)) continue;
             const aid = (normalizeIcServer(a.noIc) || normalizeIcServer(a.studentId)).toLowerCase();
             if (!aid || aid === canonicalKey) continue;
             enrolledIds.add(aid);
@@ -1173,7 +1176,7 @@ async function startServer() {
           if (rule.quota > 0 && enrolledIds.size >= rule.quota) {
             res.status(409).json({
               status: 'error',
-              message: `Maaf, kuota unit "${unitName}" telah penuh (${enrolledIds.size}/${rule.quota}). Sila pilih unit lain.`,
+              message: `Maaf, kuota ${streamLabel} bagi unit "${unitName}" telah penuh (${enrolledIds.size}/${rule.quota}). Sila pilih unit lain.`,
             });
             return;
           }
@@ -1182,14 +1185,14 @@ async function startServer() {
           if (studentGender === 'L' && qL > 0 && enrolledL.size >= qL) {
             res.status(409).json({
               status: 'error',
-              message: `Maaf, kuota Lelaki bagi unit "${unitName}" telah penuh (${enrolledL.size}/${qL}). Sila pilih unit lain.`,
+              message: `Maaf, kuota Lelaki ${streamLabel} bagi unit "${unitName}" telah penuh (${enrolledL.size}/${qL}). Sila pilih unit lain.`,
             });
             return;
           }
           if (studentGender === 'P' && qP > 0 && enrolledP.size >= qP) {
             res.status(409).json({
               status: 'error',
-              message: `Maaf, kuota Perempuan bagi unit "${unitName}" telah penuh (${enrolledP.size}/${qP}). Sila pilih unit lain.`,
+              message: `Maaf, kuota Perempuan ${streamLabel} bagi unit "${unitName}" telah penuh (${enrolledP.size}/${qP}). Sila pilih unit lain.`,
             });
             return;
           }
