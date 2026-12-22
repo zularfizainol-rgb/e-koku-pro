@@ -541,6 +541,8 @@ export default function App() {
                   silibus={data.silibus}
                   carta={data.carta}
                   units={effectiveUnits}
+                  ahli={data.ahli}
+                  schoolProfile={data.schoolProfile}
                   onRefresh={scheduleBackgroundRefresh}
                 />
               )}

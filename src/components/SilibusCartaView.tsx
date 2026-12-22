@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ExternalLink,
   FileText,
+  Network,
   Pencil,
   Save,
   Trash2,
@@ -11,10 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AhliJawatan,
   CartaRow,
   KategoriUnit,
   KATEGORI_UNIT_LIST,
   MINGGU_OPTIONS,
+  SchoolProfile,
   SilibusRow,
   UnitCatalogItem,
 } from '../types/ekoku';
@@ -22,11 +25,14 @@ import { postEkokuAction } from '../services/ekokuApi';
 import { compressImageToBase64, readFileAsBase64 } from '../utils/imageCompress';
 import { normalizeUnitKey } from '../utils/unitCatalog';
 import { ImageWithFallback } from './ImageWithFallback';
+import { UnitOrgChartModal } from './UnitOrgChartModal';
 
 interface SilibusCartaViewProps {
   silibus: SilibusRow[];
   carta: CartaRow[];
   units: UnitCatalogItem[];
+  ahli?: AhliJawatan[];
+  schoolProfile?: SchoolProfile;
   onRefresh: () => Promise<void>;
 }
 
@@ -47,6 +53,8 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   silibus,
   carta,
   units,
+  ahli = [],
+  schoolProfile,
   onRefresh,
 }) => {
   const [selectedMainUnit, setSelectedMainUnit] = useState<'Semua' | KategoriUnit>('Semua');
@@ -73,6 +81,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   // Delete confirmation modal state
   const [confirmDelete, setConfirmDelete] = useState<ConfirmDeleteTarget>(null);
   const [deleting, setDeleting] = useState(false);
+  const [showOrgChartModal, setShowOrgChartModal] = useState(false);
 
   const filteredSubUnits = useMemo(() => {
     if (selectedMainUnit === 'Semua') return units;
@@ -346,7 +355,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Unit Filters */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
             Silibus 12-Minggu & Carta Organisasi Unit
@@ -406,12 +415,22 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
               )}
             </select>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowOrgChartModal(true)}
+            disabled={ahli.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F3D5E] hover:bg-[#0B2E47] rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+          >
+            <Network className="w-3.5 h-3.5" />
+            <span>Jana Carta Automatik</span>
+          </button>
         </div>
       </div>
 
       {feedback && (
         <div
-          className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 ${
+          className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between gap-3 no-print ${
             feedback.type === 'success'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-red-50 border-red-200 text-red-800'
@@ -446,7 +465,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start no-print">
           {/* Left 8 Cols: 12-Week Syllabus */}
           <section className="lg:col-span-8 bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -870,6 +889,16 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
           </div>
         </div>
       )}
+
+      <UnitOrgChartModal
+        isOpen={showOrgChartModal}
+        onClose={() => setShowOrgChartModal(false)}
+        ahli={ahli}
+        units={units}
+        schoolProfile={schoolProfile}
+        initialMainUnit={selectedMainUnit}
+        initialSubUnit={selectedUnit || 'Semua'}
+      />
     </div>
   );
 };

@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   AlertCircle,
   ArrowUpDown,
+  Award,
   CheckCircle2,
+  Download,
+  Network,
   Pencil,
   Printer,
   RotateCcw,
@@ -35,6 +39,7 @@ import {
   normalizeUnitKey,
 } from '../utils/unitCatalog';
 import { PrintReportHeader } from './PrintReportHeader';
+import { UnitOrgChartModal } from './UnitOrgChartModal';
 
 interface AttendancePajskViewProps {
   ahli: AhliJawatan[];
@@ -57,6 +62,40 @@ type AttendanceSortOption =
 function parseWeekOrder(weekStr: string): number {
   const m = String(weekStr || '').match(/(\d+)/);
   return m ? Number(m[1]) : 999;
+}
+
+const AJK_TERTINGGI_ORDER = [
+  'pengerusi',
+  'naib pengerusi',
+  'setiausaha',
+  'bendahari',
+  'penolong setiausaha',
+  'penolong bendahari',
+  'ajk',
+] as const;
+
+function getAjkRank(jawatanRaw?: string | null): number {
+  const norm = String(jawatanRaw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!norm || norm === '-' || norm === 'ahli aktif' || norm === 'ahli biasa') return -1;
+  const exactIdx = AJK_TERTINGGI_ORDER.indexOf(
+    norm as (typeof AJK_TERTINGGI_ORDER)[number]
+  );
+  if (exactIdx !== -1) return exactIdx;
+  if (norm.includes('naib pengerusi') || norm.includes('timbalan pengerusi')) return 1;
+  if (norm.includes('pengerusi')) return 0;
+  if (norm.includes('penolong setiausaha') || norm.includes('pen. setiausaha')) return 4;
+  if (norm.includes('setiausaha')) return 2;
+  if (norm.includes('penolong bendahari') || norm.includes('pen. bendahari')) return 5;
+  if (norm.includes('bendahari')) return 3;
+  if (norm.includes('ajk') || norm.includes('ahli jawatankuasa')) return 6;
+  return -1;
+}
+
+function isAjkTertinggi(jawatanRaw?: string | null): boolean {
+  return getAjkRank(jawatanRaw) !== -1;
 }
 
 export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
@@ -102,6 +141,17 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [memberError, setMemberError] = useState('');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState<AhliJawatan | null>(null);
   const [deletingMember, setDeletingMember] = useState(false);
+  const [membersViewMode, setMembersViewMode] = useState<'all' | 'ajk'>('all');
+  const [printMembersScope, setPrintMembersScope] = useState<'active' | 'ajk'>('active');
+  const [showOrgChartModal, setShowOrgChartModal] = useState(false);
+
+  useEffect(() => {
+    const handleAfterPrint = () => {
+      setPrintMembersScope('active');
+    };
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
 
   const filteredSubUnits = useMemo(() => {
     if (selectedMainUnit === 'Semua') return units;
@@ -360,14 +410,170 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
     return ids.size;
   }, [unitMembers]);
 
+  const ajkMembers = useMemo(() => {
+    const categoryOrder = new Map<KategoriUnit, number>(
+      KATEGORI_UNIT_LIST.map((cat, idx) => [cat, idx])
+    );
+    return visibleMembers
+      .filter((m) => isAjkTertinggi(m.jawatan))
+      .sort((a, b) => {
+        const catA = categoryOrder.get(findUnitKategori(a.unit, units, a.kategori)) ?? 99;
+        const catB = categoryOrder.get(findUnitKategori(b.unit, units, b.kategori)) ?? 99;
+        if (catA !== catB) return catA - catB;
+        const unitCmp = a.unit.localeCompare(b.unit, 'ms', { sensitivity: 'base' });
+        if (unitCmp !== 0) return unitCmp;
+        const rankDiff = getAjkRank(a.jawatan) - getAjkRank(b.jawatan);
+        if (rankDiff !== 0) return rankDiff;
+        return a.name.localeCompare(b.name, 'ms', { sensitivity: 'base' });
+      });
+  }, [visibleMembers, units]);
+
+  const displayedMembers = useMemo(() => {
+    if (subTab === 'members' && (printMembersScope === 'ajk' || membersViewMode === 'ajk')) {
+      return ajkMembers;
+    }
+    return visibleMembers;
+  }, [subTab, printMembersScope, membersViewMode, ajkMembers, visibleMembers]);
+
+  const isPrintingAjkList = printMembersScope === 'ajk' || membersViewMode === 'ajk';
+
   const uniqueVisibleStudentsCount = useMemo(() => {
     const ids = new Set<string>();
-    for (const m of visibleMembers) {
+    for (const m of displayedMembers) {
       const sid = normalizeStudentIc(m.noIc || m.studentId).toLowerCase();
       if (sid) ids.add(sid);
     }
     return ids.size;
-  }, [visibleMembers]);
+  }, [displayedMembers]);
+
+  function handleExportAjkExcel() {
+    if (ajkMembers.length === 0) return;
+
+    const detailRows = ajkMembers.map((m, idx) => {
+      const stats = getStudentAttendanceStats(m);
+      const kategori = findUnitKategori(m.unit, units, m.kategori);
+      return {
+        'Bil.': idx + 1,
+        'ID Murid (No. IC)': m.noIc || m.studentId,
+        'Nama Penuh Murid': m.name,
+        Jantina: resolveJantina(m.name, m.jantina),
+        Aliran: m.tahun,
+        Kelas: m.kelas,
+        'Kategori Unit': kategori,
+        'Unit Kokurikulum': m.unit,
+        'Jawatan Unit': m.jawatan,
+        'Skor PAJSK': `${m.skorJawatan} / 10`,
+        Kehadiran: `${stats.attended} / ${stats.totalSessions}`,
+      };
+    });
+
+    // Build unit summary sheet
+    const summaryMap = new Map<
+      string,
+      {
+        kategori: string;
+        unit: string;
+        pengerusi: number;
+        naibPengerusi: number;
+        setiausaha: number;
+        bendahari: number;
+        penSetiausaha: number;
+        penBendahari: number;
+        ajk: number;
+        jumlah: number;
+      }
+    >();
+
+    for (const m of ajkMembers) {
+      const kategori = findUnitKategori(m.unit, units, m.kategori);
+      const key = `${kategori}||${normalizeUnitKey(m.unit)}`;
+      const entry = summaryMap.get(key) || {
+        kategori,
+        unit: m.unit,
+        pengerusi: 0,
+        naibPengerusi: 0,
+        setiausaha: 0,
+        bendahari: 0,
+        penSetiausaha: 0,
+        penBendahari: 0,
+        ajk: 0,
+        jumlah: 0,
+      };
+      const rank = getAjkRank(m.jawatan);
+      if (rank === 0) entry.pengerusi++;
+      else if (rank === 1) entry.naibPengerusi++;
+      else if (rank === 2) entry.setiausaha++;
+      else if (rank === 3) entry.bendahari++;
+      else if (rank === 4) entry.penSetiausaha++;
+      else if (rank === 5) entry.penBendahari++;
+      else if (rank === 6) entry.ajk++;
+      entry.jumlah++;
+      summaryMap.set(key, entry);
+    }
+
+    const summaryRows = Array.from(summaryMap.values()).map((s, idx) => ({
+      'Bil.': idx + 1,
+      'Kategori Unit': s.kategori,
+      'Unit Kokurikulum': s.unit,
+      Pengerusi: s.pengerusi,
+      'Naib Pengerusi': s.naibPengerusi,
+      Setiausaha: s.setiausaha,
+      Bendahari: s.bendahari,
+      'Pen. Setiausaha': s.penSetiausaha,
+      'Pen. Bendahari': s.penBendahari,
+      AJK: s.ajk,
+      'Jumlah AJK Tertinggi': s.jumlah,
+    }));
+
+    const wb = XLSX.utils.book_new();
+    const wsDetail = XLSX.utils.json_to_sheet(detailRows);
+    wsDetail['!cols'] = [
+      { wch: 6 },
+      { wch: 18 },
+      { wch: 32 },
+      { wch: 8 },
+      { wch: 10 },
+      { wch: 14 },
+      { wch: 20 },
+      { wch: 26 },
+      { wch: 22 },
+      { wch: 12 },
+      { wch: 12 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsDetail, 'Senarai AJK Tertinggi');
+
+    const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+    wsSummary['!cols'] = [
+      { wch: 6 },
+      { wch: 20 },
+      { wch: 28 },
+      { wch: 11 },
+      { wch: 15 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 16 },
+      { wch: 15 },
+      { wch: 8 },
+      { wch: 20 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'Ringkasan Unit');
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const scopeSlug =
+      selectedUnit !== 'Semua'
+        ? selectedUnit.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')
+        : selectedMainUnit !== 'Semua'
+          ? selectedMainUnit.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '')
+          : 'Semua_Unit';
+    XLSX.writeFile(wb, `AJK_Tertinggi_${scopeSlug}_${dateStamp}.xlsx`);
+  }
+
+  function handlePrintAjkTertinggi() {
+    setPrintMembersScope('ajk');
+    window.setTimeout(() => {
+      window.print();
+    }, 60);
+  }
 
   const filteredAbsentCount = useMemo(() => {
     if (selectedUnit === 'Semua') return 0;
@@ -1532,7 +1738,43 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={handleExportAjkExcel}
+                  disabled={ajkMembers.length === 0}
+                  title="Muat turun senarai Pengerusi hingga AJK dalam fail Excel (.xlsx)"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Excel AJK ({ajkMembers.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOrgChartModal(true)}
+                  disabled={ahli.length === 0}
+                  title="Jana & cetak carta organisasi murid secara automatik"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F3D5E] hover:bg-[#0B2E47] rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Network className="w-3.5 h-3.5" />
+                  <span>Carta Organisasi</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handlePrintAjkTertinggi}
+                  disabled={ajkMembers.length === 0}
+                  title="Cetak senarai Pengerusi hingga AJK"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-300 hover:bg-amber-100 rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  <Award className="w-3.5 h-3.5" />
+                  <span>Cetak AJK Tertinggi</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrintMembersScope('active');
+                    window.setTimeout(() => window.print(), 40);
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -1551,15 +1793,46 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet">
+          <div
+            className={`bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet print:rounded-none print:border-0 ${
+              showOrgChartModal ? 'no-print' : ''
+            }`}
+          >
             <div className="px-6 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                <span className="font-semibold text-slate-900 font-mono-tabular">
-                  Bilangan Dipaparkan: {visibleMembers.length} / {unitMembers.length} Rekod
-                </span>
-                <span className="text-slate-500 font-mono-tabular">
-                  ({uniqueVisibleStudentsCount} Murid Unik)
-                </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="inline-flex items-center p-0.5 bg-slate-200/70 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setMembersViewMode('all')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      membersViewMode === 'all'
+                        ? 'bg-white text-slate-900 shadow-sm font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semua Ahli ({visibleMembers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMembersViewMode('ajk')}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                      membersViewMode === 'ajk'
+                        ? 'bg-white text-amber-900 shadow-sm font-semibold'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    AJK Tertinggi ({ajkMembers.length})
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  <span className="font-semibold text-slate-900 font-mono-tabular">
+                    Dipaparkan: {displayedMembers.length} / {unitMembers.length} Rekod
+                  </span>
+                  <span className="text-slate-500 font-mono-tabular">
+                    ({uniqueVisibleStudentsCount} Murid Unik)
+                  </span>
+                </div>
               </div>
               {hasActiveFilter && (
                 <button
@@ -1572,55 +1845,66 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
               )}
             </div>
 
+            <div className="hidden print:block h-1.5 bg-[#0F3D5E]" />
             <PrintReportHeader
               schoolProfile={schoolProfile}
-              title="SENARAI AHLI & JAWATAN UNIT KOKURIKULUM (RUJUKAN SIJIL)"
-              meta={`Unit Utama: ${selectedMainUnit} · Sub Unit: ${selectedUnit} · Aliran: ${aliranFilter} · Kelas: ${kelasFilter} · Jumlah: ${visibleMembers.length} Rekod`}
+              title={
+                isPrintingAjkList
+                  ? 'SENARAI AJK TERTINGGI UNIT KOKURIKULUM (PENGERUSI HINGGA AJK)'
+                  : 'SENARAI AHLI & JAWATAN UNIT KOKURIKULUM (RUJUKAN SIJIL)'
+              }
+              meta={`Unit Utama: ${selectedMainUnit} · Sub Unit: ${selectedUnit} · Aliran: ${aliranFilter} · Kelas: ${kelasFilter} · Jumlah: ${displayedMembers.length} Rekod`}
             />
 
             <div className="overflow-x-auto print:overflow-visible">
               <table className="w-full text-left border-collapse text-sm print:table-fixed print:text-[10px] print:leading-tight print:border print:border-slate-400">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 print:bg-slate-100 print:text-slate-900 print:text-[10px]">
-                    <th className="py-3 px-4 w-12 print:w-[5%] print:px-1.5 print:py-1.5 print:text-center print:border print:border-slate-300">
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 print:bg-[#0F3D5E] print:text-white print:text-[9.5px]">
+                    <th className="py-3 px-4 w-12 print:w-[5%] print:px-1.5 print:py-2 print:text-center print:border print:border-slate-300">
                       Bil.
                     </th>
-                    <th className="py-3 px-4 print:w-[14%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                    <th className="py-3 px-4 print:w-[14%] print:px-1.5 print:py-2 print:border print:border-slate-300">
                       ID Murid (No. IC)
                     </th>
-                    <th className="py-3 px-4 print:w-[24%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                    <th className="py-3 px-4 print:w-[24%] print:px-1.5 print:py-2 print:border print:border-slate-300">
                       Nama Penuh Murid
                     </th>
-                    <th className="py-3 px-4 print:w-[14%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                    <th className="py-3 px-4 print:w-[14%] print:px-1.5 print:py-2 print:border print:border-slate-300">
                       Aliran &amp; Kelas
                     </th>
-                    <th className="py-3 px-4 print:w-[17%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                    <th className="py-3 px-4 print:w-[17%] print:px-1.5 print:py-2 print:border print:border-slate-300">
                       Unit Kokurikulum
                     </th>
-                    <th className="py-3 px-4 print:w-[12%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                    <th className="py-3 px-4 print:w-[12%] print:px-1.5 print:py-2 print:border print:border-slate-300">
                       Jawatan Unit
                     </th>
-                    <th className="py-3 px-4 text-right print:w-[6%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                    <th className="py-3 px-4 text-right print:w-[6%] print:px-1.5 print:py-2 print:border print:border-slate-300">
                       Skor
                     </th>
-                    <th className="py-3 px-4 text-right print:w-[8%] print:px-1.5 print:py-1.5 print:border print:border-slate-300">
+                    <th className="py-3 px-4 text-right print:w-[8%] print:px-1.5 print:py-2 print:border print:border-slate-300">
                       Kehadiran
                     </th>
                     <th className="py-3 px-4 text-right no-print">Tindakan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 print:divide-slate-300">
-                  {visibleMembers.length === 0 ? (
+                  {displayedMembers.length === 0 ? (
                     <tr>
                       <td colSpan={9} className="py-10 text-center text-slate-500">
-                        Tiada ahli berdaftar bagi tapisan yang dipilih.
+                        {membersViewMode === 'ajk'
+                          ? 'Tiada rekod AJK Tertinggi (Pengerusi hingga AJK) bagi tapisan yang dipilih.'
+                          : 'Tiada ahli berdaftar bagi tapisan yang dipilih.'}
                       </td>
                     </tr>
                   ) : (
-                    visibleMembers.map((m, idx) => {
+                    displayedMembers.map((m, idx) => {
                       const stats = getStudentAttendanceStats(m);
+                      const isAjk = isAjkTertinggi(m.jawatan);
                       return (
-                        <tr key={`${m.studentId}-${m.unit}`} className="hover:bg-slate-50/60">
+                        <tr
+                          key={`${m.studentId}-${m.unit}`}
+                          className={`hover:bg-slate-50/60 ${idx % 2 === 1 ? 'print:bg-slate-50' : ''}`}
+                        >
                           <td className="py-3 px-4 font-mono-tabular text-xs text-slate-500 print:px-1.5 print:py-1.5 print:text-center print:text-slate-800 print:border print:border-slate-300">
                             {idx + 1}
                           </td>
@@ -1636,8 +1920,16 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                           <td className="py-3 px-4 text-xs font-medium text-[#0F3D5E] whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:break-words print:text-slate-900 print:border print:border-slate-300">
                             {m.unit}
                           </td>
-                          <td className="py-3 px-4 text-xs font-semibold text-slate-800 whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:break-words print:border print:border-slate-300">
-                            {m.jawatan}
+                          <td className="py-3 px-4 text-xs font-semibold whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:break-words print:border print:border-slate-300">
+                            <span
+                              className={
+                                isAjk
+                                  ? 'text-amber-900 print:text-slate-900'
+                                  : 'text-slate-800'
+                              }
+                            >
+                              {m.jawatan}
+                            </span>
                           </td>
                           <td className="py-3 px-4 text-right font-mono-tabular font-semibold text-slate-900 whitespace-nowrap print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
                             {m.skorJawatan} / 10
@@ -1972,6 +2264,16 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
           </div>
         </div>
       )}
+
+      <UnitOrgChartModal
+        isOpen={showOrgChartModal}
+        onClose={() => setShowOrgChartModal(false)}
+        ahli={ahli}
+        units={units}
+        schoolProfile={schoolProfile}
+        initialMainUnit={selectedMainUnit}
+        initialSubUnit={selectedUnit}
+      />
     </div>
   );
 };
