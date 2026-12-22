@@ -34,6 +34,7 @@ function upsertUnitInList(
     !cleanName ||
     !normKat ||
     cleanName === 'Semua Unit (Perhimpunan Sekolah)' ||
+    cleanName.toLowerCase() === 'belum didaftar' ||
     cleanName.toLowerCase().startsWith('peringkat ')
   ) {
     return list;
@@ -370,6 +371,99 @@ export function applyDatasetMutation(
       if (a.jawatan === 'Ahli Aktif' && Number(a.skorJawatan) === 4) return a;
       return { ...a, jawatan: 'Ahli Aktif', skorJawatan: 4 };
     });
+    return { ...prev, ahli: nextAhli };
+  }
+
+  if (action === 'SAVE_REGISTRATION_SETTINGS') {
+    const rawRules = data?.unitRules && typeof data.unitRules === 'object' ? data.unitRules : {};
+    const cleanRules: Record<string, { enabled: boolean; quota: number }> = {};
+    for (const [k, v] of Object.entries(rawRules)) {
+      const normKey = normalizeUnitKey(k);
+      if (!normKey || !v || typeof v !== 'object') continue;
+      const ruleObj = v as { enabled?: unknown; quota?: unknown };
+      const q = Number(ruleObj.quota || 0);
+      cleanRules[normKey] = {
+        enabled: Boolean(ruleObj.enabled),
+        quota: Number.isFinite(q) && q > 0 ? Math.floor(q) : 0,
+      };
+    }
+    const allowed = Array.isArray(data?.allowedStreams)
+      ? data.allowedStreams.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+      : ['Tahun 4'];
+    return {
+      ...prev,
+      registrationSettings: {
+        isOpen: Boolean(data?.isOpen),
+        allowedStreams: allowed.length > 0 ? allowed : ['Tahun 4'],
+        lockAfterSubmit: data?.lockAfterSubmit !== false,
+        allowRumahSukanEdit: Boolean(data?.allowRumahSukanEdit),
+        note: String(data?.note || '').trim(),
+        unitRules: cleanRules,
+      },
+    };
+  }
+
+  if (action === 'PARENT_REGISTER_UNITS') {
+    const rawId = normalizeStudentIc(data?.studentId).toLowerCase();
+    const studentRows = prev.ahli.filter((a) => {
+      const aid = normalizeStudentIc(a.studentId).toLowerCase();
+      const aic = normalizeStudentIc(a.noIc).toLowerCase();
+      if (aid === rawId || (aic && aic === rawId)) return true;
+      if (rawId.length === 12 && rawId.startsWith('0') && (aid === rawId.slice(1) || aic === rawId.slice(1))) return true;
+      if (rawId.length === 11 && (aid === `0${rawId}` || aic === `0${rawId}`)) return true;
+      return false;
+    });
+    if (studentRows.length === 0) return prev;
+    const baseStudent = studentRows[0];
+    const canonicalId = normalizeStudentIc(baseStudent.noIc) || normalizeStudentIc(baseStudent.studentId);
+    const canonicalKey = canonicalId.toLowerCase();
+    const existingByUnitKey = new Map<string, AhliJawatan>();
+    for (const r of studentRows) {
+      const uk = normalizeUnitKey(r.unit);
+      if (uk && uk !== 'belum didaftar') existingByUnitKey.set(uk, r);
+    }
+    const selObj = data?.units && typeof data.units === 'object' ? data.units : {};
+    const desired: Array<{ kategori: KategoriUnit; unitName: string; unitKey: string }> = [];
+    const pairs: Array<[KategoriUnit, unknown]> = [
+      ['Unit Beruniform', selObj.beruniform],
+      ['Kelab & Persatuan', selObj.kelab],
+      ['Sukan & Permainan', selObj.sukan],
+      ['Rumah Sukan', selObj.rumah],
+    ];
+    for (const [kategori, rawUnit] of pairs) {
+      const unitName = String(rawUnit || '').trim().replace(/\s+/g, ' ');
+      if (!unitName) continue;
+      const unitKey = normalizeUnitKey(unitName);
+      if (unitKey === 'belum didaftar') continue;
+      desired.push({ kategori, unitName, unitKey });
+    }
+    if (desired.length === 0) return prev;
+    const updatedCats = new Set<string>(desired.map((d) => d.kategori));
+    const nextAhli = prev.ahli.filter((a) => {
+      const aid = normalizeStudentIc(a.studentId).toLowerCase();
+      const aic = normalizeStudentIc(a.noIc).toLowerCase();
+      const sameS = aid === canonicalKey || (aic && aic === canonicalKey);
+      if (!sameS) return true;
+      const uk = normalizeUnitKey(a.unit);
+      if (uk === 'belum didaftar') return false;
+      if (a.kategori && updatedCats.has(a.kategori)) return false;
+      return true;
+    });
+    for (const sel of desired) {
+      const prevSame = existingByUnitKey.get(sel.unitKey);
+      nextAhli.push({
+        studentId: canonicalId,
+        noIc: canonicalId,
+        name: baseStudent.name,
+        tahun: normalizeTahunLabel(baseStudent.tahun, baseStudent.kelas),
+        kelas: baseStudent.kelas,
+        kategori: sel.kategori,
+        unit: sel.unitName,
+        jawatan: prevSame?.jawatan || 'Ahli Aktif',
+        skorJawatan: prevSame?.skorJawatan || 4,
+        jantina: baseStudent.jantina,
+      });
+    }
     return { ...prev, ahli: nextAhli };
   }
 

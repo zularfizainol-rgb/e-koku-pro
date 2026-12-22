@@ -32,6 +32,7 @@ import {
 import { postEkokuAction } from '../services/ekokuApi';
 import {
   findUnitKategori,
+  isPendingUnit,
   normalizeKelasDisplay,
   normalizeKelasKey,
   normalizeStudentIc,
@@ -218,7 +219,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
         sid = `nonic_${row.name.trim().toLowerCase()}_${normTahun.toLowerCase()}_${(row.kelas || '').trim().toLowerCase()}`;
       }
       const unitClean = String(row.unit || '').trim().replace(/\s+/g, ' ');
-      if (!sid || !unitClean) continue;
+      if (!sid || !unitClean || isPendingUnit(unitClean)) continue;
 
       const key = `${sid.toLowerCase()}||${normalizeUnitKey(unitClean)}`;
       const rawJ = String(row.jawatan || '').trim();

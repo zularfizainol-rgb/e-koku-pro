@@ -8,6 +8,7 @@ import {
   Pencil,
   Printer,
   Search,
+  Settings2,
   Trash2,
   Upload,
   UserCheck,
@@ -19,6 +20,7 @@ import {
   AhliJawatan,
   JAWATAN_PAJSK,
   KategoriUnit,
+  RegistrationSettings,
   resolveJantina,
   SchoolProfile,
   UnitCatalogItem,
@@ -31,19 +33,24 @@ import {
 import {
   findUnitKategori,
   isLegacyDefaultJawatan,
+  isPendingUnit,
   normalizeKategoriUnit,
   normalizeKelasDisplay,
   normalizeKelasKey,
   normalizeStudentIc,
   normalizeTahunLabel,
   normalizeUnitKey,
+  PENDING_UNIT_LABEL,
 } from '../utils/unitCatalog';
 import { PrintReportHeader } from './PrintReportHeader';
+import { RegistrationSettingsPanel } from './RegistrationSettingsPanel';
+import { AddNewStudentsModal } from './AddNewStudentsModal';
 
 interface StudentDataViewProps {
   ahli: AhliJawatan[];
   units: UnitCatalogItem[];
   schoolProfile?: SchoolProfile;
+  registrationSettings?: RegistrationSettings;
   onRefresh: () => Promise<void>;
 }
 
@@ -366,8 +373,11 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   ahli,
   units,
   schoolProfile,
+  registrationSettings,
   onRefresh,
 }) => {
+  const [viewTab, setViewTab] = useState<'students' | 'registration'>('students');
+  const [showAddNewModal, setShowAddNewModal] = useState(false);
   const unitsBeruniform = useMemo(
     () => units.filter((u) => u.type === 'Unit Beruniform'),
     [units]
@@ -532,6 +542,10 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       };
       if (!existing.noIc && (cleanNoIc || cleanSid)) {
         existing.noIc = sid;
+      }
+      if (isPendingUnit(row.unit)) {
+        map.set(mapKey, existing);
+        continue;
       }
       const resolvedCat = findUnitKategori(row.unit, units, row.kategori);
       const rawJ = String(row.jawatan || '').trim();
@@ -1406,6 +1420,19 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           }
         }
       }
+      // Clean up any pending placeholder row when student receives real unit(s)
+      const hasPendingRow = ahli.some(
+        (a) =>
+          (normalizeStudentIc(a.studentId).toLowerCase() === cleanIc.toLowerCase() ||
+            normalizeStudentIc(a.noIc).toLowerCase() === cleanIc.toLowerCase()) &&
+          isPendingUnit(a.unit)
+      );
+      if (hasPendingRow) {
+        await postEkokuAction('DELETE_MEMBER', {
+          studentId: cleanIc,
+          unit: PENDING_UNIT_LABEL,
+        });
+      }
       await saveMembersBatch(records);
       await onRefresh();
       setShowModal(false);
@@ -1459,6 +1486,15 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
 
           <button
             type="button"
+            onClick={() => setShowAddNewModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>Tambah Murid Baharu (Tahun 4)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => openStudentModal()}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] whitespace-nowrap cursor-pointer"
           >
@@ -1467,6 +1503,47 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Sub-Tab Switcher */}
+      <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-xl no-print">
+        <button
+          type="button"
+          onClick={() => setViewTab('students')}
+          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            viewTab === 'students'
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          Senarai &amp; Import Murid
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewTab('registration')}
+          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+            viewTab === 'registration'
+              ? 'bg-white text-[#0F3D5E] shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Settings2 className="w-3.5 h-3.5" />
+          <span>Pendaftaran Ibu Bapa &amp; Kuota</span>
+          {registrationSettings?.isOpen && (
+            <span className="ml-1 inline-block w-2 h-2 rounded-full bg-emerald-500" />
+          )}
+        </button>
+      </div>
+
+      {viewTab === 'registration' ? (
+        <RegistrationSettingsPanel
+          ahli={ahli}
+          units={units}
+          registrationSettings={registrationSettings}
+          schoolProfile={schoolProfile}
+          onRefresh={onRefresh}
+        />
+      ) : (
+        <>
 
       {/* Feedback Banner */}
       {feedback && (
@@ -2537,6 +2614,17 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           </div>
         </div>
       )}
+        </>
+      )}
+
+      <AddNewStudentsModal
+        isOpen={showAddNewModal}
+        onClose={() => setShowAddNewModal(false)}
+        existingAhli={ahli}
+        units={units}
+        onRefresh={onRefresh}
+        onSuccess={(msg) => setFeedback({ type: 'success', text: msg })}
+      />
     </div>
   );
 };

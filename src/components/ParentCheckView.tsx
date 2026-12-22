@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  ClipboardCheck,
   Copy,
   Flag,
   Printer,
@@ -14,6 +15,7 @@ import {
 import {
   AhliJawatan,
   KategoriUnit,
+  RegistrationSettings,
   RekodKehadiran,
   resolveJantina,
   SchoolProfile,
@@ -30,19 +32,23 @@ import {
 import {
   deriveEffectiveUnitCatalog,
   findUnitKategori,
+  isPendingUnit,
   normalizeStudentIc,
   normalizeTahunLabel,
   normalizeUnitKey,
 } from '../utils/unitCatalog';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 import { PrintReportHeader } from './PrintReportHeader';
+import { ParentRegistrationForm } from './ParentRegistrationForm';
 
 interface ParentCheckViewProps {
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
   units?: UnitCatalogItem[];
   schoolProfile?: SchoolProfile;
+  registrationSettings?: RegistrationSettings;
   isParentPortal?: boolean;
+  onRefresh?: () => Promise<void>;
 }
 
 interface StudentUnitDetail {
@@ -83,8 +89,17 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
   kehadiran,
   units,
   schoolProfile,
+  registrationSettings,
   isParentPortal = false,
+  onRefresh,
 }) => {
+  const [portalTab, setPortalTab] = useState<'check' | 'register'>(() => {
+    if (typeof window !== 'undefined') {
+      const tabParam = new URLSearchParams(window.location.search).get('tab');
+      if (tabParam === 'daftar') return 'register';
+    }
+    return 'check';
+  });
   const [icInput, setIcInput] = useState('');
   const [submittedIc, setSubmittedIc] = useState<string | null>(null);
   const [validationMsg, setValidationMsg] = useState('');
@@ -137,7 +152,7 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
         existing.noIc = cleanNoIc || cleanSid;
       }
 
-      if (row.unit.trim()) {
+      if (row.unit.trim() && !isPendingUnit(row.unit)) {
         const resolvedCat = findUnitKategori(row.unit, effectiveUnits, row.kategori);
         const targetUnitKey = normalizeUnitKey(row.unit);
         const unitLogs = kehadiran.filter(
@@ -224,6 +239,9 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
   const gasUrl = backendMode === 'gas' ? getSavedGasUrl() : '';
   const shareParams = new URLSearchParams();
   shareParams.set('role', 'ibubapa');
+  if (portalTab === 'register') {
+    shareParams.set('tab', 'daftar');
+  }
   if (gasUrl) {
     shareParams.set('gas', gasUrl);
   }
@@ -273,13 +291,51 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
               {resolvedSchoolCode ? ` · ${resolvedSchoolCode}` : ''}
             </p>
             <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-0.5">
-              Semakan Unit Kokurikulum Anak
+              {portalTab === 'register'
+                ? 'Pendaftaran Unit Kokurikulum Anak'
+                : 'Semakan Unit Kokurikulum Anak'}
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Masukkan No. Kad Pengenalan (No. IC / MyKid) anak untuk menyemak penempatan unit kokurikulum rasmi sekolah.
+              {portalTab === 'register'
+                ? 'Masukkan No. Kad Pengenalan (No. IC / MyKid) anak untuk memilih unit kokurikulum yang dibuka mengikut kuota sekolah.'
+                : 'Masukkan No. Kad Pengenalan (No. IC / MyKid) anak untuk menyemak penempatan unit kokurikulum rasmi sekolah.'}
             </p>
           </div>
         </div>
+      </div>
+
+      {/* Portal Mode Tabs */}
+      <div className="bg-slate-100 p-1 rounded-xl flex flex-wrap gap-1 border border-slate-200/80 no-print">
+        <button
+          type="button"
+          onClick={() => setPortalTab('check')}
+          className={`flex-1 min-w-[160px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+            portalTab === 'check'
+              ? 'bg-white text-[#0F3D5E] shadow-xs border border-slate-200'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <UserSearch className="w-4 h-4 shrink-0" />
+          <span>Semakan Rekod</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPortalTab('register')}
+          className={`flex-1 min-w-[180px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+            portalTab === 'register'
+              ? 'bg-white text-[#0F3D5E] shadow-xs border border-slate-200'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <ClipboardCheck className="w-4 h-4 shrink-0" />
+          <span>Daftar Unit Kokurikulum</span>
+          {registrationSettings?.isOpen && (
+            <span
+              className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+              title="Pendaftaran Dibuka"
+            />
+          )}
+        </button>
       </div>
 
       {/* Share Link Box for Teachers / Admins */}
@@ -288,7 +344,9 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-900">
-                Pautan Khas Semakan Ibu Bapa (WhatsApp / Telegram Sekolah)
+                {portalTab === 'register'
+                  ? 'Pautan Khas Pendaftaran Ibu Bapa (WhatsApp / Telegram Sekolah)'
+                  : 'Pautan Khas Semakan Ibu Bapa (WhatsApp / Telegram Sekolah)'}
               </p>
               <p className="text-xs text-slate-500 truncate font-mono-tabular mt-0.5">
                 {parentShareUrl}
@@ -307,7 +365,11 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  <span>Salin Pautan Ibu Bapa</span>
+                  <span>
+                    {portalTab === 'register'
+                      ? 'Salin Pautan Pendaftaran'
+                      : 'Salin Pautan Ibu Bapa'}
+                  </span>
                 </>
               )}
             </button>
@@ -324,6 +386,16 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
         </div>
       )}
 
+      {portalTab === 'register' ? (
+        <ParentRegistrationForm
+          ahli={ahli}
+          units={effectiveUnits}
+          schoolProfile={schoolProfile}
+          registrationSettings={registrationSettings}
+          onRefresh={onRefresh}
+        />
+      ) : (
+      <>
       {/* Search Form (No. IC Murid Sahaja) */}
       <form
         onSubmit={handleSearch}
@@ -498,6 +570,8 @@ export const ParentCheckView: React.FC<ParentCheckViewProps> = ({
             </>
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   );

@@ -124,6 +124,29 @@ export const KATEGORI_UNIT_LIST: KategoriUnit[] = [
   'Rumah Sukan',
 ];
 
+export interface UnitRegistrationRule {
+  enabled: boolean;
+  quota: number; // 0 = tiada had kuota
+}
+
+export interface RegistrationSettings {
+  isOpen: boolean;
+  allowedStreams: string[]; // cth: ['Tahun 4'] atau ['Tahun 4', 'Tahun 5', 'Tahun 6']
+  lockAfterSubmit: boolean;
+  allowRumahSukanEdit: boolean;
+  note?: string;
+  unitRules: Record<string, UnitRegistrationRule>; // keyed by normalized lowercase unit name
+}
+
+export const DEFAULT_REGISTRATION_SETTINGS: RegistrationSettings = {
+  isOpen: false,
+  allowedStreams: ['Tahun 4'],
+  lockAfterSubmit: true,
+  allowRumahSukanEdit: false,
+  note: '',
+  unitRules: {},
+};
+
 export interface EkokuDataset {
   status: 'success' | 'error';
   message?: string;
@@ -139,6 +162,7 @@ export interface EkokuDataset {
   carta: CartaRow[];
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
+  registrationSettings?: RegistrationSettings;
 }
 
 export const UNIT_CATALOG: UnitCatalogItem[] = [];

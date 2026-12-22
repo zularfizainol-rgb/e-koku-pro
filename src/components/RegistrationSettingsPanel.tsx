@@ -1,0 +1,635 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Lock,
+  Save,
+  Settings2,
+  Unlock,
+} from 'lucide-react';
+import {
+  AhliJawatan,
+  DEFAULT_REGISTRATION_SETTINGS,
+  KategoriUnit,
+  KATEGORI_UNIT_LIST,
+  RegistrationSettings,
+  SchoolProfile,
+  UnitCatalogItem,
+  UnitRegistrationRule,
+} from '../types/ekoku';
+import {
+  getBackendMode,
+  getSavedGasUrl,
+  getShareBaseUrl,
+  isDefaultSchoolCode,
+  isDefaultSchoolName,
+  postEkokuAction,
+} from '../services/ekokuApi';
+import { isPendingUnit, normalizeStudentIc, normalizeUnitKey } from '../utils/unitCatalog';
+
+interface RegistrationSettingsPanelProps {
+  ahli: AhliJawatan[];
+  units: UnitCatalogItem[];
+  registrationSettings?: RegistrationSettings;
+  schoolProfile?: SchoolProfile;
+  onRefresh: () => Promise<void>;
+}
+
+const STREAM_OPTIONS = ['Tahun 4', 'Tahun 5', 'Tahun 6'] as const;
+
+export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps> = ({
+  ahli,
+  units,
+  registrationSettings,
+  schoolProfile,
+  onRefresh,
+}) => {
+  const [isOpen, setIsOpen] = useState(
+    registrationSettings?.isOpen ?? DEFAULT_REGISTRATION_SETTINGS.isOpen
+  );
+  const [allowedStreams, setAllowedStreams] = useState<string[]>(
+    registrationSettings?.allowedStreams?.length
+      ? registrationSettings.allowedStreams
+      : DEFAULT_REGISTRATION_SETTINGS.allowedStreams
+  );
+  const [lockAfterSubmit, setLockAfterSubmit] = useState(
+    registrationSettings?.lockAfterSubmit ?? DEFAULT_REGISTRATION_SETTINGS.lockAfterSubmit
+  );
+  const [allowRumahSukanEdit, setAllowRumahSukanEdit] = useState(
+    registrationSettings?.allowRumahSukanEdit ??
+      DEFAULT_REGISTRATION_SETTINGS.allowRumahSukanEdit
+  );
+  const [note, setNote] = useState(registrationSettings?.note || '');
+  const [unitRules, setUnitRules] = useState<Record<string, UnitRegistrationRule>>(
+    registrationSettings?.unitRules || {}
+  );
+  const [bulkQuotaInput, setBulkQuotaInput] = useState('35');
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    if (!registrationSettings) return;
+    setIsOpen(Boolean(registrationSettings.isOpen));
+    setAllowedStreams(
+      registrationSettings.allowedStreams?.length
+        ? registrationSettings.allowedStreams
+        : ['Tahun 4']
+    );
+    setLockAfterSubmit(registrationSettings.lockAfterSubmit !== false);
+    setAllowRumahSukanEdit(Boolean(registrationSettings.allowRumahSukanEdit));
+    setNote(registrationSettings.note || '');
+    setUnitRules(registrationSettings.unitRules || {});
+  }, [registrationSettings]);
+
+  // Count unique enrolled students per unit (ignoring pending placeholders)
+  const enrolledCountByUnit = useMemo(() => {
+    const sets = new Map<string, Set<string>>();
+    for (const a of ahli) {
+      if (isPendingUnit(a.unit)) continue;
+      const uKey = normalizeUnitKey(a.unit);
+      if (!uKey) continue;
+      const sid = (normalizeStudentIc(a.noIc) || normalizeStudentIc(a.studentId)).toLowerCase();
+      if (!sid) continue;
+      let set = sets.get(uKey);
+      if (!set) {
+        set = new Set<string>();
+        sets.set(uKey, set);
+      }
+      set.add(sid);
+    }
+    const counts = new Map<string, number>();
+    sets.forEach((set, k) => counts.set(k, set.size));
+    return counts;
+  }, [ahli]);
+
+  const pendingStudentCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const a of ahli) {
+      if (!isPendingUnit(a.unit)) continue;
+      const sid = (normalizeStudentIc(a.noIc) || normalizeStudentIc(a.studentId)).toLowerCase();
+      if (sid) ids.add(sid);
+    }
+    return ids.size;
+  }, [ahli]);
+
+  const groupedUnits = useMemo(() => {
+    const groups: Record<KategoriUnit, UnitCatalogItem[]> = {
+      'Unit Beruniform': [],
+      'Kelab & Persatuan': [],
+      'Sukan & Permainan': [],
+      'Rumah Sukan': [],
+    };
+    for (const u of units) {
+      if (isPendingUnit(u.name)) continue;
+      if (groups[u.type]) groups[u.type].push(u);
+    }
+    return groups;
+  }, [units]);
+
+  function getRule(unitName: string): UnitRegistrationRule {
+    const k = normalizeUnitKey(unitName);
+    return unitRules[k] || { enabled: false, quota: 0 };
+  }
+
+  function updateRule(unitName: string, patch: Partial<UnitRegistrationRule>) {
+    const k = normalizeUnitKey(unitName);
+    setUnitRules((prev) => {
+      const cur = prev[k] || { enabled: false, quota: 0 };
+      return {
+        ...prev,
+        [k]: {
+          enabled: patch.enabled !== undefined ? patch.enabled : cur.enabled,
+          quota:
+            patch.quota !== undefined
+              ? Math.max(0, Math.floor(Number(patch.quota) || 0))
+              : cur.quota,
+        },
+      };
+    });
+  }
+
+  function toggleStream(stream: string) {
+    setAllowedStreams((prev) => {
+      if (prev.includes(stream)) {
+        const next = prev.filter((s) => s !== stream);
+        return next.length > 0 ? next : prev;
+      }
+      return [...prev, stream].sort();
+    });
+  }
+
+  function setAllUnitsEnabled(enabled: boolean, includeRumah = false) {
+    setUnitRules((prev) => {
+      const next = { ...prev };
+      for (const u of units) {
+        if (isPendingUnit(u.name)) continue;
+        if (!includeRumah && u.type === 'Rumah Sukan') continue;
+        const k = normalizeUnitKey(u.name);
+        const cur = next[k] || { enabled: false, quota: 0 };
+        next[k] = { ...cur, enabled };
+      }
+      return next;
+    });
+  }
+
+  function applyUniformQuota() {
+    const q = Math.max(0, Math.floor(Number(bulkQuotaInput) || 0));
+    setUnitRules((prev) => {
+      const next = { ...prev };
+      for (const u of units) {
+        if (isPendingUnit(u.name)) continue;
+        if (!allowRumahSukanEdit && u.type === 'Rumah Sukan') continue;
+        const k = normalizeUnitKey(u.name);
+        const cur = next[k] || { enabled: false, quota: 0 };
+        next[k] = { ...cur, quota: q };
+      }
+      return next;
+    });
+  }
+
+  async function handleSave() {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const payload: RegistrationSettings = {
+        isOpen,
+        allowedStreams: allowedStreams.length > 0 ? allowedStreams : ['Tahun 4'],
+        lockAfterSubmit,
+        allowRumahSukanEdit,
+        note: note.trim(),
+        unitRules,
+      };
+      const res = await postEkokuAction('SAVE_REGISTRATION_SETTINGS', payload);
+      await onRefresh();
+      setFeedback({
+        type: 'success',
+        text: res.message || 'Tetapan pendaftaran kokurikulum berjaya disimpan.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan tetapan pendaftaran kokurikulum.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleCopyRegistrationLink() {
+    try {
+      const base = getShareBaseUrl();
+      const params = new URLSearchParams();
+      params.set('role', 'ibubapa');
+      params.set('tab', 'daftar');
+      const gasUrl = getBackendMode() === 'gas' ? getSavedGasUrl() : '';
+      if (gasUrl) {
+        params.set('gas', gasUrl);
+      }
+      if (schoolProfile?.schoolName && !isDefaultSchoolName(schoolProfile.schoolName)) {
+        params.set('sn', schoolProfile.schoolName.trim());
+      }
+      if (schoolProfile?.schoolCode && !isDefaultSchoolCode(schoolProfile.schoolCode)) {
+        params.set('sc', schoolProfile.schoolCode.trim().toUpperCase());
+      }
+      const shareUrl = `${base}/?${params.toString()}`;
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setFeedback({
+        type: 'error',
+        text: 'Tidak dapat menyalin pautan secara automatik. Sila salin dari Portal Ibu Bapa.',
+      });
+    }
+  }
+
+  const visibleCategories: KategoriUnit[] = allowRumahSukanEdit
+    ? KATEGORI_UNIT_LIST
+    : ['Unit Beruniform', 'Kelab & Persatuan', 'Sukan & Permainan'];
+
+  const totalOpenUnits = visibleCategories.reduce(
+    (sum, cat) =>
+      sum + groupedUnits[cat].filter((u) => getRule(u.name).enabled).length,
+    0
+  );
+
+  return (
+    <div className="space-y-5 no-print">
+      {/* Top Control Card */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-lg bg-[#0F3D5E]/10 text-[#0F3D5E] flex items-center justify-center shrink-0">
+              <Settings2 className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Kawalan Pendaftaran Unit Kokurikulum (SU Kokurikulum)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Tentukan aliran yang dibenarkan mendaftar, unit yang dibuka/ditutup, serta had kuota ahli bagi setiap unit. Guru sentiasa boleh edit data murid di kemudian hari.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCopyRegistrationLink}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer"
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="text-emerald-700">Pautan Disalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Salin Pautan Pendaftaran</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] hover:bg-[#0B2E47] rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>{saving ? 'Menyimpan...' : 'Simpan Tetapan'}</span>
+            </button>
+          </div>
+        </div>
+
+        {feedback && (
+          <div
+            className={`p-3 rounded-lg border text-xs font-medium flex items-center gap-2 ${
+              feedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            {feedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        {/* Main Toggle & Options */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-2 border-t border-slate-100">
+          {/* Open/Close Switch */}
+          <div className="lg:col-span-4 p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                Status Pendaftaran Ibu Bapa
+              </p>
+              <p
+                className={`text-[11px] font-semibold mt-0.5 ${
+                  isOpen ? 'text-emerald-700' : 'text-slate-500'
+                }`}
+              >
+                {isOpen
+                  ? `DIBUKA (${totalOpenUnits} unit dibuka)`
+                  : 'DITUTUP (Semakan sahaja)'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                isOpen
+                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+              }`}
+            >
+              {isOpen ? (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Dibuka</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Ditutup</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Allowed Streams */}
+          <div className="lg:col-span-4 p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+            <p className="text-xs font-bold text-slate-900">
+              Aliran Dibenarkan Mendaftar
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {STREAM_OPTIONS.map((st) => {
+                const active = allowedStreams.includes(st);
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => toggleStream(st)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#0F3D5E] border-[#0F3D5E] text-white'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Contoh: Pilih <strong>Tahun 4</strong> sahaja jika Tahun 5 &amp; 6 sudah lengkap.
+            </p>
+          </div>
+
+          {/* Summary Stat */}
+          <div className="lg:col-span-4 p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+            <p className="text-xs font-bold text-slate-900">
+              Ringkasan Murid Menunggu Unit
+            </p>
+            <p className="text-2xl font-bold font-mono-tabular text-[#0F3D5E]">
+              {pendingStudentCount}{' '}
+              <span className="text-xs font-normal text-slate-500">murid</span>
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Murid baharu yang belum memilih unit (sedia didaftar melalui No. IC).
+            </p>
+          </div>
+        </div>
+
+        {/* Extra controls */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs">
+            <input
+              type="checkbox"
+              checked={lockAfterSubmit}
+              onChange={(e) => setLockAfterSubmit(e.target.checked)}
+              className="mt-0.5 accent-[#0F3D5E]"
+            />
+            <div>
+              <span className="font-semibold text-slate-900 block">
+                Kunci pilihan selepas ibu bapa hantar
+              </span>
+              <span className="text-slate-500">
+                Ibu bapa tidak boleh ubah semula selepas pendaftaran lengkap. Guru masih boleh edit bila-bila masa.
+              </span>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs">
+            <input
+              type="checkbox"
+              checked={allowRumahSukanEdit}
+              onChange={(e) => setAllowRumahSukanEdit(e.target.checked)}
+              className="mt-0.5 accent-[#0F3D5E]"
+            />
+            <div>
+              <span className="font-semibold text-slate-900 block">
+                Benarkan ibu bapa pilih Rumah Sukan
+              </span>
+              <span className="text-slate-500">
+                Lalai ditutup supaya Rumah Sukan kekal ditetapkan oleh pihak sekolah.
+              </span>
+            </div>
+          </label>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            Arahan / Nota untuk Ibu Bapa (Pilihan)
+          </label>
+          <input
+            type="text"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Contoh: Pendaftaran dibuka sehingga Jumaat 5:00 petang. Sila hubungi PK Kokurikulum jika ada pertanyaan."
+            className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#0F3D5E]"
+          />
+        </div>
+      </section>
+
+      {/* Per-unit Quota & Enable/Disable Table */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-200 bg-slate-50/70 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Senarai Unit &amp; Had Kuota Pendaftaran
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tandakan unit yang <strong>boleh didaftarkan</strong> dan tetapkan kuota maksimum ahli (letak <strong>0</strong> jika tiada had kuota).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAllUnitsEnabled(true, allowRumahSukanEdit)}
+              className="px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg cursor-pointer"
+            >
+              Buka Semua
+            </button>
+            <button
+              type="button"
+              onClick={() => setAllUnitsEnabled(false, true)}
+              className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-lg cursor-pointer"
+            >
+              Tutup Semua
+            </button>
+            <div className="inline-flex items-center gap-1.5 pl-2 border-l border-slate-200">
+              <span className="text-xs text-slate-600 whitespace-nowrap">Kuota seragam:</span>
+              <input
+                type="number"
+                min={0}
+                value={bulkQuotaInput}
+                onChange={(e) => setBulkQuotaInput(e.target.value)}
+                className="w-16 px-2 py-1 text-xs font-mono-tabular border border-slate-200 rounded-md bg-white"
+              />
+              <button
+                type="button"
+                onClick={applyUniformQuota}
+                className="px-2.5 py-1 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 hover:bg-slate-50 rounded-md cursor-pointer"
+              >
+                Guna Semua
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {units.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">
+            Tiada unit kokurikulum berdaftar lagi. Sila daftar unit dahulu atau muat naik data murid.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {visibleCategories.map((cat) => {
+              const catUnits = groupedUnits[cat];
+              if (catUnits.length === 0) return null;
+              return (
+                <div key={cat}>
+                  <div className="px-6 py-2.5 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-800">
+                    <span>{cat}</span>
+                    <span className="font-mono-tabular text-slate-500">
+                      {catUnits.filter((u) => getRule(u.name).enabled).length} / {catUnits.length}{' '}
+                      dibuka
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-100 bg-slate-50/40 text-slate-500 font-semibold">
+                          <th className="py-2.5 px-6 w-[38%]">Nama Unit</th>
+                          <th className="py-2.5 px-4 text-center w-[16%]">Boleh Didaftar?</th>
+                          <th className="py-2.5 px-4 text-center w-[14%]">Ahli Semasa</th>
+                          <th className="py-2.5 px-4 text-center w-[16%]">Kuota Maksimum</th>
+                          <th className="py-2.5 px-6 text-right w-[16%]">Status Baki</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {catUnits.map((u) => {
+                          const rule = getRule(u.name);
+                          const currentCount = enrolledCountByUnit.get(normalizeUnitKey(u.name)) || 0;
+                          const isFull = rule.quota > 0 && currentCount >= rule.quota;
+                          const remaining = rule.quota > 0 ? Math.max(0, rule.quota - currentCount) : null;
+                          return (
+                            <tr
+                              key={u.name}
+                              className={rule.enabled ? 'hover:bg-slate-50/60' : 'bg-slate-50/40 text-slate-500'}
+                            >
+                              <td className="py-2.5 px-6 font-semibold text-slate-900">
+                                {u.name}
+                              </td>
+                              <td className="py-2.5 px-4 text-center">
+                                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                                  <input
+                                    type="checkbox"
+                                    checked={rule.enabled}
+                                    onChange={(e) =>
+                                      updateRule(u.name, { enabled: e.target.checked })
+                                    }
+                                    className="w-4 h-4 accent-[#0F3D5E]"
+                                  />
+                                  <span
+                                    className={`font-semibold ${
+                                      rule.enabled ? 'text-emerald-700' : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {rule.enabled ? 'Buka' : 'Tutup'}
+                                  </span>
+                                </label>
+                              </td>
+                              <td className="py-2.5 px-4 text-center font-mono-tabular font-semibold text-slate-800">
+                                {currentCount}
+                              </td>
+                              <td className="py-2.5 px-4 text-center">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={rule.quota}
+                                  onChange={(e) =>
+                                    updateRule(u.name, { quota: Number(e.target.value) })
+                                  }
+                                  aria-label={`Kuota maksimum ${u.name}`}
+                                  className="w-20 px-2 py-1 text-center font-mono-tabular border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#0F3D5E]"
+                                />
+                              </td>
+                              <td className="py-2.5 px-6 text-right font-mono-tabular font-semibold">
+                                {!rule.enabled ? (
+                                  <span className="text-slate-400">Tidak Dibuka</span>
+                                ) : rule.quota === 0 ? (
+                                  <span className="text-sky-700">Tanpa Had</span>
+                                ) : isFull ? (
+                                  <span className="text-rose-700">
+                                    Penuh ({currentCount}/{rule.quota})
+                                  </span>
+                                ) : (
+                                  <span className="text-emerald-700">
+                                    Baki {remaining} ({currentCount}/{rule.quota})
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+          <p className="text-[11px] text-slate-500">
+            Jangan lupa tekan <strong>Simpan Tetapan</strong> selepas membuat sebarang perubahan kuota atau status unit.
+          </p>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] hover:bg-[#0B2E47] rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{saving ? 'Menyimpan...' : 'Simpan Tetapan'}</span>
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+};

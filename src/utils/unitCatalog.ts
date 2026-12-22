@@ -110,6 +110,7 @@ export function deriveEffectiveUnitCatalog(data?: Partial<EkokuDataset> | null):
     if (!name) return;
     if (
       name === 'Semua Unit (Perhimpunan Sekolah)' ||
+      name.toLowerCase() === 'belum didaftar' ||
       name.toLowerCase().startsWith('peringkat ')
     ) {
       return;
@@ -230,5 +231,11 @@ export function findUnitKategori(
 export function isLegacyDefaultJawatan(raw?: string | null): boolean {
   const cleaned = String(raw ?? '').trim().toLowerCase();
   return !cleaned || cleaned === '-' || cleaned === 'ahli biasa';
+}
+
+export const PENDING_UNIT_LABEL = 'Belum Didaftar';
+
+export function isPendingUnit(raw?: string | null): boolean {
+  return String(raw ?? '').trim().toLowerCase() === 'belum didaftar';
 }
 

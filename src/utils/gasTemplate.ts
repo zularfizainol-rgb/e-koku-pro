@@ -258,7 +258,7 @@ function upsertUnitsInSheet_(ss, items) {
     var nName = String((items[j] && items[j].name) || '').trim().replace(/\\s+/g, ' ');
     var nType = normalizeKategoriGas_(items[j] && items[j].type);
     if (!nName || !nType) continue;
-    if (nName === 'Semua Unit (Perhimpunan Sekolah)' || nName.toLowerCase().indexOf('peringkat ') === 0) continue;
+    if (nName === 'Semua Unit (Perhimpunan Sekolah)' || nName.toLowerCase() === 'belum didaftar' || nName.toLowerCase().indexOf('peringkat ') === 0) continue;
     var nKey = normalizeUnitKeyGas_(nName);
     if (map[nKey] !== undefined) {
       if (list[map[nKey]].type !== nType || list[map[nKey]].name !== nName) {
@@ -712,9 +712,40 @@ function doGet() {
       ts25Logo: pTLogo
     } : undefined;
 
+    var regSettings = {
+      isOpen: false,
+      allowedStreams: ['Tahun 4'],
+      lockAfterSubmit: true,
+      allowRumahSukanEdit: false,
+      note: '',
+      unitRules: {}
+    };
+    var regSheet = ss.getSheetByName('Tetapan_Pendaftaran');
+    if (regSheet && regSheet.getLastRow() >= 2) {
+      var regRows = regSheet.getRange(2, 1, regSheet.getLastRow() - 1, 2).getValues();
+      for (var ri = 0; ri < regRows.length; ri++) {
+        if (String(regRows[ri][0] || '').trim() === 'registrationSettings' && regRows[ri][1]) {
+          try {
+            var parsedReg = JSON.parse(String(regRows[ri][1]));
+            if (parsedReg && typeof parsedReg === 'object') {
+              regSettings = {
+                isOpen: Boolean(parsedReg.isOpen),
+                allowedStreams: Array.isArray(parsedReg.allowedStreams) && parsedReg.allowedStreams.length > 0 ? parsedReg.allowedStreams : ['Tahun 4'],
+                lockAfterSubmit: parsedReg.lockAfterSubmit !== false,
+                allowRumahSukanEdit: Boolean(parsedReg.allowRumahSukanEdit),
+                note: String(parsedReg.note || ''),
+                unitRules: (parsedReg.unitRules && typeof parsedReg.unitRules === 'object') ? parsedReg.unitRules : {}
+              };
+            }
+          } catch (regParseErr) {}
+        }
+      }
+    }
+
     return jsonOut_({
       status: 'success',
       schoolProfile: schoolProfile,
+      registrationSettings: regSettings,
       units: units,
       reports: rawReports,
       takwim: takwim,
@@ -1550,6 +1581,184 @@ function doPost(e) {
       var pRow = writeRowByHeaders_(pHeaders, pObj);
       pSheet.getRange(2, 1, 1, pRow.length).setValues([pRow]);
       return jsonOut_({ status: 'success', schoolProfile: pObj, message: 'Profil sekolah disimpan!' });
+    }
+
+    if (action === 'SAVE_REGISTRATION_SETTINGS') {
+      var rSheet = ss.getSheetByName('Tetapan_Pendaftaran');
+      if (!rSheet) {
+        rSheet = ss.insertSheet('Tetapan_Pendaftaran');
+        rSheet.getRange(1, 1, 1, 2).setValues([['key', 'value']]);
+        rSheet.getRange(1, 1, 1, 2).setFontWeight('bold');
+      }
+      var rawRules = (data && data.unitRules && typeof data.unitRules === 'object') ? data.unitRules : {};
+      var cleanRules = {};
+      var rKeys = Object.keys(rawRules);
+      for (var rk = 0; rk < rKeys.length; rk++) {
+        var normRk = normalizeUnitKeyGas_(rKeys[rk]);
+        var rv = rawRules[rKeys[rk]];
+        if (!normRk || !rv || typeof rv !== 'object') continue;
+        var qNum = Number(rv.quota || 0);
+        cleanRules[normRk] = {
+          enabled: Boolean(rv.enabled),
+          quota: isFinite(qNum) && qNum > 0 ? Math.floor(qNum) : 0
+        };
+      }
+      var allowedArr = Array.isArray(data && data.allowedStreams)
+        ? data.allowedStreams.map(function (s) { return String(s || '').trim(); }).filter(Boolean)
+        : ['Tahun 4'];
+      var savedReg = {
+        isOpen: Boolean(data && data.isOpen),
+        allowedStreams: allowedArr.length > 0 ? allowedArr : ['Tahun 4'],
+        lockAfterSubmit: !(data && data.lockAfterSubmit === false),
+        allowRumahSukanEdit: Boolean(data && data.allowRumahSukanEdit),
+        note: String((data && data.note) || '').trim(),
+        unitRules: cleanRules
+      };
+      rSheet.getRange(2, 1, 1, 2).setValues([['registrationSettings', JSON.stringify(savedReg)]]);
+      return jsonOut_({
+        status: 'success',
+        registrationSettings: savedReg,
+        message: 'Tetapan pendaftaran kokurikulum disimpan!'
+      });
+    }
+
+    if (action === 'PARENT_REGISTER_UNITS') {
+      var pRegSettings = {
+        isOpen: false,
+        allowedStreams: ['Tahun 4'],
+        lockAfterSubmit: true,
+        allowRumahSukanEdit: false,
+        note: '',
+        unitRules: {}
+      };
+      var prSheet = ss.getSheetByName('Tetapan_Pendaftaran');
+      if (prSheet && prSheet.getLastRow() >= 2) {
+        var prVals = prSheet.getRange(2, 1, prSheet.getLastRow() - 1, 2).getValues();
+        for (var pri = 0; pri < prVals.length; pri++) {
+          if (String(prVals[pri][0] || '').trim() === 'registrationSettings' && prVals[pri][1]) {
+            try {
+              var parsedP = JSON.parse(String(prVals[pri][1]));
+              if (parsedP && typeof parsedP === 'object') pRegSettings = parsedP;
+            } catch (pe) {}
+          }
+        }
+      }
+      if (!pRegSettings.isOpen) {
+        return jsonOut_({ status: 'error', message: 'Pendaftaran unit kokurikulum sedang ditutup oleh SU Kokurikulum.' });
+      }
+      var targetIc = cleanIdOrIcGas_(data && data.studentId).toLowerCase();
+      if (!targetIc) {
+        return jsonOut_({ status: 'error', message: 'Sila masukkan No. IC murid yang sah.' });
+      }
+      var currentAhli = dedupeAhliRows_(readSheetRows_(ss, 'Ahli_Jawatan')).rows;
+      var studentRows = currentAhli.filter(function (a) {
+        var aid = cleanIdOrIcGas_(a.studentId).toLowerCase();
+        var aic = cleanIdOrIcGas_(a.noIc).toLowerCase();
+        if (aid === targetIc || (aic && aic === targetIc)) return true;
+        if (targetIc.length === 12 && targetIc.indexOf('0') === 0 && (aid === targetIc.slice(1) || aic === targetIc.slice(1))) return true;
+        if (targetIc.length === 11 && (aid === '0' + targetIc || aic === '0' + targetIc)) return true;
+        return false;
+      });
+      if (studentRows.length === 0) {
+        return jsonOut_({ status: 'error', message: 'No. IC murid tidak ditemui dalam sistem sekolah. Sila hubungi guru.' });
+      }
+      var baseS = studentRows[0];
+      var canonId = cleanIdOrIcGas_(baseS.noIc) || cleanIdOrIcGas_(baseS.studentId);
+      var canonKey = canonId.toLowerCase();
+      var sTahun = normalizeTahunGas_(baseS.tahun, baseS.kelas);
+      var allowedList = Array.isArray(pRegSettings.allowedStreams) ? pRegSettings.allowedStreams : ['Tahun 4'];
+      var isAllowedStream = allowedList.some(function (st) {
+        return String(st || '').trim().toLowerCase() === sTahun.trim().toLowerCase();
+      });
+      if (allowedList.length > 0 && !isAllowedStream) {
+        return jsonOut_({ status: 'error', message: 'Pendaftaran dalam talian hanya dibuka untuk aliran: ' + allowedList.join(', ') + '.' });
+      }
+      var existingCats = {};
+      var existingByUk = {};
+      for (var sri = 0; sri < studentRows.length; sri++) {
+        var srUk = normalizeUnitKeyGas_(studentRows[sri].unit);
+        if (!srUk || srUk === 'belum didaftar') continue;
+        existingByUk[srUk] = studentRows[sri];
+        if (studentRows[sri].kategori) existingCats[studentRows[sri].kategori] = true;
+      }
+      if (
+        pRegSettings.lockAfterSubmit !== false &&
+        existingCats['Unit Beruniform'] &&
+        existingCats['Kelab & Persatuan'] &&
+        existingCats['Sukan & Permainan']
+      ) {
+        return jsonOut_({ status: 'error', message: 'Pendaftaran anak anda telah dikunci selepas dihantar. Sila hubungi guru jika perlu perubahan.' });
+      }
+
+      var rawUnitsObj = (data && data.units && typeof data.units === 'object') ? data.units : {};
+      var catPairs = [
+        ['Unit Beruniform', rawUnitsObj.beruniform],
+        ['Kelab & Persatuan', rawUnitsObj.kelab],
+        ['Sukan & Permainan', rawUnitsObj.sukan]
+      ];
+      if (pRegSettings.allowRumahSukanEdit) {
+        catPairs.push(['Rumah Sukan', rawUnitsObj.rumah]);
+      }
+      var desired = [];
+      var rulesMap = pRegSettings.unitRules || {};
+      for (var cpi = 0; cpi < catPairs.length; cpi++) {
+        var cKat = catPairs[cpi][0];
+        var cUnit = String(catPairs[cpi][1] || '').trim().replace(/\\s+/g, ' ');
+        if (!cUnit) continue;
+        var cUk = normalizeUnitKeyGas_(cUnit);
+        if (cUk === 'belum didaftar') continue;
+        var rule = rulesMap[cUk];
+        if (!rule || !rule.enabled) {
+          return jsonOut_({ status: 'error', message: 'Unit "' + cUnit + '" tidak dibuka untuk pendaftaran.' });
+        }
+        var enrolledSet = {};
+        var enrolledCount = 0;
+        for (var ai = 0; ai < currentAhli.length; ai++) {
+          if (normalizeUnitKeyGas_(currentAhli[ai].unit) !== cUk) continue;
+          var eId = (cleanIdOrIcGas_(currentAhli[ai].noIc) || cleanIdOrIcGas_(currentAhli[ai].studentId)).toLowerCase();
+          if (!eId || eId === canonKey || enrolledSet[eId]) continue;
+          enrolledSet[eId] = true;
+          enrolledCount++;
+        }
+        var qLim = Number(rule.quota || 0);
+        if (qLim > 0 && enrolledCount >= qLim) {
+          return jsonOut_({ status: 'error', message: 'Maaf, kuota unit "' + cUnit + '" telah penuh (' + enrolledCount + '/' + qLim + '). Sila pilih unit lain.' });
+        }
+        desired.push({ kategori: cKat, unitName: cUnit, unitKey: cUk });
+      }
+      if (desired.length === 0) {
+        return jsonOut_({ status: 'error', message: 'Sila pilih sekurang-kurangnya satu unit kokurikulum.' });
+      }
+      var updCatMap = {};
+      for (var di2 = 0; di2 < desired.length; di2++) updCatMap[desired[di2].kategori] = true;
+      var nextAhliRows = currentAhli.filter(function (a) {
+        var aid2 = cleanIdOrIcGas_(a.studentId).toLowerCase();
+        var aic2 = cleanIdOrIcGas_(a.noIc).toLowerCase();
+        var sameS = aid2 === canonKey || (aic2 && aic2 === canonKey);
+        if (!sameS) return true;
+        var uk2 = normalizeUnitKeyGas_(a.unit);
+        if (uk2 === 'belum didaftar') return false;
+        if (a.kategori && updCatMap[a.kategori]) return false;
+        return true;
+      });
+      for (var ni = 0; ni < desired.length; ni++) {
+        var dItem = desired[ni];
+        var prevMatch = existingByUk[dItem.unitKey];
+        nextAhliRows.push({
+          studentId: canonId,
+          noIc: canonId,
+          name: baseS.name,
+          tahun: sTahun,
+          kelas: baseS.kelas,
+          unit: dItem.unitName,
+          jawatan: (prevMatch && prevMatch.jawatan) ? prevMatch.jawatan : 'Ahli Aktif',
+          skorJawatan: (prevMatch && prevMatch.skorJawatan) ? Number(prevMatch.skorJawatan) : 4,
+          jantina: baseS.jantina || '',
+          kategori: dItem.kategori
+        });
+      }
+      writeCleanAhliSheet_(ss, nextAhliRows);
+      return jsonOut_({ status: 'success', message: 'Pendaftaran unit kokurikulum berjaya disimpan sebagai Ahli Aktif (4 markah).' });
     }
 
     return jsonOut_({ status: 'error', message: 'Tindakan tidak dikenali: ' + action });

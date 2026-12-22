@@ -225,7 +225,9 @@ export default function App() {
               kehadiran={data.kehadiran}
               units={effectiveUnits}
               schoolProfile={data.schoolProfile}
+              registrationSettings={data.registrationSettings}
               isParentPortal
+              onRefresh={() => loadData(false)}
             />
           ) : null}
         </main>
@@ -503,6 +505,7 @@ export default function App() {
                   ahli={data.ahli}
                   units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
+                  registrationSettings={data.registrationSettings}
                   onRefresh={scheduleBackgroundRefresh}
                 />
               )}
@@ -523,7 +526,9 @@ export default function App() {
                   kehadiran={data.kehadiran}
                   units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
+                  registrationSettings={data.registrationSettings}
                   isParentPortal={false}
+                  onRefresh={scheduleBackgroundRefresh}
                 />
               )}
 

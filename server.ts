@@ -90,6 +90,14 @@ interface DatabaseState {
     absentIds: string[];
     absentNames: string;
   }>;
+  registrationSettings?: {
+    isOpen: boolean;
+    allowedStreams: string[];
+    lockAfterSubmit: boolean;
+    allowRumahSukanEdit: boolean;
+    note?: string;
+    unitRules: Record<string, { enabled: boolean; quota: number }>;
+  };
 }
 
 const VALID_KATEGORI_SET = new Set([
@@ -237,7 +245,11 @@ function upsertUnitEntry(db: DatabaseState, rawName?: string, rawType?: string) 
   const name = String(rawName || '').trim().replace(/\s+/g, ' ');
   const type = String(rawType || '').trim();
   if (!name || !VALID_KATEGORI_SET.has(type)) return;
-  if (name === 'Semua Unit (Perhimpunan Sekolah)' || name.toLowerCase().startsWith('peringkat ')) return;
+  if (
+    name === 'Semua Unit (Perhimpunan Sekolah)' ||
+    name.toLowerCase() === 'belum didaftar' ||
+    name.toLowerCase().startsWith('peringkat ')
+  ) return;
   if (!Array.isArray(db.units)) db.units = [];
   const targetKey = normalizeUnitKeyServer(name);
   const idx = db.units.findIndex((u) => normalizeUnitKeyServer(u.name) === targetKey);
@@ -411,6 +423,14 @@ async function startServer() {
         carta: db.carta,
         ahli: db.ahli,
         kehadiran: db.kehadiran,
+        registrationSettings: db.registrationSettings || {
+          isOpen: false,
+          allowedStreams: ['Tahun 4'],
+          lockAfterSubmit: true,
+          allowRumahSukanEdit: false,
+          note: '',
+          unitRules: {},
+        },
       });
     } catch (err) {
       res.status(500).json({ status: 'error', message: String(err) });
@@ -978,6 +998,199 @@ async function startServer() {
           status: 'success',
           updatedCount,
           message: `${updatedCount} rekod jawatan murid telah dikemas kini kepada Ahli Aktif (4 markah).`,
+        });
+        return;
+      }
+
+      if (action === 'SAVE_REGISTRATION_SETTINGS') {
+        const raw = data || {};
+        const rawRules = raw.unitRules && typeof raw.unitRules === 'object' ? raw.unitRules : {};
+        const cleanRules: Record<string, { enabled: boolean; quota: number }> = {};
+        for (const [k, v] of Object.entries(rawRules)) {
+          const normKey = normalizeUnitKeyServer(k);
+          if (!normKey || !v || typeof v !== 'object') continue;
+          const ruleObj = v as { enabled?: unknown; quota?: unknown };
+          const q = Number(ruleObj.quota || 0);
+          cleanRules[normKey] = {
+            enabled: Boolean(ruleObj.enabled),
+            quota: Number.isFinite(q) && q > 0 ? Math.floor(q) : 0,
+          };
+        }
+        const allowed = Array.isArray(raw.allowedStreams)
+          ? raw.allowedStreams.map((s: unknown) => String(s || '').trim()).filter(Boolean)
+          : ['Tahun 4'];
+        db.registrationSettings = {
+          isOpen: Boolean(raw.isOpen),
+          allowedStreams: allowed.length > 0 ? allowed : ['Tahun 4'],
+          lockAfterSubmit: raw.lockAfterSubmit !== false,
+          allowRumahSukanEdit: Boolean(raw.allowRumahSukanEdit),
+          note: String(raw.note || '').trim(),
+          unitRules: cleanRules,
+        };
+        writeDb(db);
+        res.json({
+          status: 'success',
+          registrationSettings: db.registrationSettings,
+          message: 'Tetapan pendaftaran kokurikulum berjaya disimpan.',
+        });
+        return;
+      }
+
+      if (action === 'PARENT_REGISTER_UNITS') {
+        const settings = db.registrationSettings || {
+          isOpen: false,
+          allowedStreams: ['Tahun 4'],
+          lockAfterSubmit: true,
+          allowRumahSukanEdit: false,
+          note: '',
+          unitRules: {},
+        };
+        if (!settings.isOpen) {
+          res.status(403).json({
+            status: 'error',
+            message: 'Pendaftaran unit kokurikulum sedang ditutup oleh SU Kokurikulum.',
+          });
+          return;
+        }
+        const rawId = normalizeIcServer(data?.studentId).toLowerCase();
+        if (!rawId) {
+          res.status(400).json({ status: 'error', message: 'Sila masukkan No. IC murid yang sah.' });
+          return;
+        }
+        const studentRows = db.ahli.filter((a) => {
+          const aid = normalizeIcServer(a.studentId).toLowerCase();
+          const aic = normalizeIcServer(a.noIc).toLowerCase();
+          if (aid === rawId || (aic && aic === rawId)) return true;
+          if (rawId.length === 12 && rawId.startsWith('0') && (aid === rawId.slice(1) || aic === rawId.slice(1))) return true;
+          if (rawId.length === 11 && (aid === `0${rawId}` || aic === `0${rawId}`)) return true;
+          return false;
+        });
+        if (studentRows.length === 0) {
+          res.status(404).json({
+            status: 'error',
+            message: 'No. IC murid tidak ditemui dalam sistem sekolah. Sila hubungi guru.',
+          });
+          return;
+        }
+        const baseStudent = studentRows[0];
+        const canonicalId = normalizeIcServer(baseStudent.noIc) || normalizeIcServer(baseStudent.studentId);
+        const canonicalKey = canonicalId.toLowerCase();
+        const studentTahun = normalizeTahunServer(baseStudent.tahun, baseStudent.kelas);
+        const allowedSet = new Set(settings.allowedStreams.map((s) => s.trim().toLowerCase()));
+        if (allowedSet.size > 0 && !allowedSet.has(studentTahun.trim().toLowerCase())) {
+          res.status(403).json({
+            status: 'error',
+            message: `Pendaftaran dalam talian hanya dibuka untuk aliran: ${settings.allowedStreams.join(', ')}.`,
+          });
+          return;
+        }
+
+        const existingNonPendingCats = new Set<string>();
+        const existingByUnitKey = new Map<string, (typeof db.ahli)[number]>();
+        for (const r of studentRows) {
+          const uk = normalizeUnitKeyServer(r.unit);
+          if (!uk || uk === 'belum didaftar') continue;
+          existingByUnitKey.set(uk, r);
+          if (r.kategori && VALID_KATEGORI_SET.has(r.kategori)) {
+            existingNonPendingCats.add(r.kategori);
+          }
+        }
+        if (
+          settings.lockAfterSubmit &&
+          existingNonPendingCats.has('Unit Beruniform') &&
+          existingNonPendingCats.has('Kelab & Persatuan') &&
+          existingNonPendingCats.has('Sukan & Permainan')
+        ) {
+          res.status(409).json({
+            status: 'error',
+            message: 'Pendaftaran anak anda telah dikunci selepas dihantar. Sila hubungi guru jika perlu perubahan.',
+          });
+          return;
+        }
+
+        const selectionsRaw = data?.units && typeof data.units === 'object' ? data.units : {};
+        const desiredSelections: Array<{ kategori: string; unitName: string; unitKey: string }> = [];
+        const catEntries: Array<[string, unknown]> = [
+          ['Unit Beruniform', selectionsRaw.beruniform],
+          ['Kelab & Persatuan', selectionsRaw.kelab],
+          ['Sukan & Permainan', selectionsRaw.sukan],
+        ];
+        if (settings.allowRumahSukanEdit) {
+          catEntries.push(['Rumah Sukan', selectionsRaw.rumah]);
+        }
+
+        for (const [kategori, rawUnit] of catEntries) {
+          const unitName = String(rawUnit || '').trim().replace(/\s+/g, ' ');
+          if (!unitName) continue;
+          const unitKey = normalizeUnitKeyServer(unitName);
+          if (unitKey === 'belum didaftar') continue;
+          const rule = settings.unitRules?.[unitKey];
+          if (!rule?.enabled) {
+            res.status(400).json({
+              status: 'error',
+              message: `Unit "${unitName}" tidak dibuka untuk pendaftaran.`,
+            });
+            return;
+          }
+          // Count current distinct students in unit excluding current student
+          const enrolledIds = new Set<string>();
+          for (const a of db.ahli) {
+            if (normalizeUnitKeyServer(a.unit) !== unitKey) continue;
+            const aid = (normalizeIcServer(a.noIc) || normalizeIcServer(a.studentId)).toLowerCase();
+            if (!aid || aid === canonicalKey) continue;
+            enrolledIds.add(aid);
+          }
+          if (rule.quota > 0 && enrolledIds.size >= rule.quota) {
+            res.status(409).json({
+              status: 'error',
+              message: `Maaf, kuota unit "${unitName}" telah penuh (${enrolledIds.size}/${rule.quota}). Sila pilih unit lain.`,
+            });
+            return;
+          }
+          desiredSelections.push({ kategori, unitName, unitKey });
+        }
+
+        if (desiredSelections.length === 0) {
+          res.status(400).json({
+            status: 'error',
+            message: 'Sila pilih sekurang-kurangnya satu unit kokurikulum.',
+          });
+          return;
+        }
+
+        const updatedCats = new Set(desiredSelections.map((d) => d.kategori));
+        // Keep all other students untouched, keep Rumah Sukan unless allowed to edit, remove pending rows for this student
+        db.ahli = db.ahli.filter((a) => {
+          const aid = normalizeIcServer(a.studentId).toLowerCase();
+          const aic = normalizeIcServer(a.noIc).toLowerCase();
+          const isSameStudent = aid === canonicalKey || (aic && aic === canonicalKey);
+          if (!isSameStudent) return true;
+          const uk = normalizeUnitKeyServer(a.unit);
+          if (uk === 'belum didaftar') return false;
+          if (a.kategori && updatedCats.has(a.kategori)) return false;
+          return true;
+        });
+
+        for (const sel of desiredSelections) {
+          const prevSameUnit = existingByUnitKey.get(sel.unitKey);
+          db.ahli.push({
+            studentId: canonicalId,
+            noIc: canonicalId,
+            name: baseStudent.name,
+            tahun: studentTahun,
+            kelas: baseStudent.kelas,
+            kategori: sel.kategori,
+            unit: sel.unitName,
+            jawatan: prevSameUnit?.jawatan ? prevSameUnit.jawatan : 'Ahli Aktif',
+            skorJawatan: prevSameUnit?.skorJawatan ? Number(prevSameUnit.skorJawatan) : 4,
+            jantina: baseStudent.jantina,
+          });
+        }
+
+        writeDb(db);
+        res.json({
+          status: 'success',
+          message: 'Pendaftaran unit kokurikulum berjaya disimpan sebagai Ahli Aktif (4 markah).',
         });
         return;
       }

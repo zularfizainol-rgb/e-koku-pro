@@ -624,6 +624,8 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     | 'DELETE_STUDENT'
     | 'DELETE_MEMBER'
     | 'SET_DEFAULT_JAWATAN_AKTIF'
+    | 'SAVE_REGISTRATION_SETTINGS'
+    | 'PARENT_REGISTER_UNITS'
     | 'SAVE_ATTENDANCE'
     | 'RESET_ATTENDANCE'
     | 'SAVE_SCHOOL_PROFILE'
