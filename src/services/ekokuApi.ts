@@ -1,4 +1,4 @@
-import { EkokuDataset, SchoolProfile } from '../types/ekoku';
+import { AdminAuthStatus, EkokuDataset, SchoolProfile } from '../types/ekoku';
 import { applyStaticAction, getStaticDataset } from '../utils/localFallbackDb';
 import { convertImageUrlToPortableBase64 } from '../utils/imageCompress';
 
@@ -10,6 +10,164 @@ const ENV_GAS_URL = (import.meta.env.VITE_GAS_URL || '').trim();
 const memoryStorage = new Map<string, string>();
 
 let staticHostFallbackActive = false;
+let adminSessionToken: string | null = null;
+const adminAuthExpiredListeners = new Set<() => void>();
+
+export function getAdminSessionToken(): string | null {
+  return adminSessionToken;
+}
+
+export function setAdminSessionToken(token: string | null): void {
+  adminSessionToken = token && token.trim() ? token.trim() : null;
+}
+
+export function subscribeAdminAuthExpired(listener: () => void): () => void {
+  adminAuthExpiredListeners.add(listener);
+  return () => {
+    adminAuthExpiredListeners.delete(listener);
+  };
+}
+
+function notifyAdminAuthExpired(): void {
+  adminSessionToken = null;
+  adminAuthExpiredListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber render edge cases
+    }
+  });
+}
+
+function jsonHeadersWithAuth(): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (adminSessionToken) {
+    headers.Authorization = `Bearer ${adminSessionToken}`;
+  }
+  return headers;
+}
+
+async function parseErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const json = (await res.json()) as { message?: string; code?: string };
+    if (res.status === 401 && json?.code === 'ADMIN_AUTH_REQUIRED') {
+      notifyAdminAuthExpired();
+    }
+    if (json?.message) return json.message;
+  } catch {
+    // Ignore non-JSON error body
+  }
+  if (res.status === 401) {
+    notifyAdminAuthExpired();
+  }
+  return fallback;
+}
+
+export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus | null> {
+  try {
+    const res = await fetch('/api/admin/status', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.includes('application/json')) return null;
+    const json = (await res.json()) as {
+      status?: string;
+      adminAuthStatus?: AdminAuthStatus;
+    };
+    return json.adminAuthStatus || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setupAdminPin(pin: string): Promise<{
+  token: string;
+  adminAuthStatus: AdminAuthStatus;
+  message?: string;
+}> {
+  const res = await fetch('/api/admin/setup', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Gagal menetapkan PIN (${res.status})`));
+  }
+  const json = (await res.json()) as {
+    status: string;
+    token: string;
+    adminAuthStatus: AdminAuthStatus;
+    message?: string;
+  };
+  setAdminSessionToken(json.token);
+  return json;
+}
+
+export async function loginAdminPin(pin: string): Promise<{
+  token: string;
+  adminAuthStatus: AdminAuthStatus;
+  message?: string;
+}> {
+  const res = await fetch('/api/admin/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pin }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `PIN tidak sah (${res.status})`));
+  }
+  const json = (await res.json()) as {
+    status: string;
+    token: string;
+    adminAuthStatus: AdminAuthStatus;
+    message?: string;
+  };
+  setAdminSessionToken(json.token);
+  return json;
+}
+
+export async function logoutAdminPin(): Promise<void> {
+  const currentToken = adminSessionToken;
+  setAdminSessionToken(null);
+  if (!currentToken) return;
+  try {
+    await fetch('/api/admin/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${currentToken}` },
+    });
+  } catch {
+    // Ignore network error on logout; in-memory token already cleared
+  }
+}
+
+export async function changeAdminPin(
+  currentPin: string,
+  newPin: string
+): Promise<{
+  token: string;
+  adminAuthStatus: AdminAuthStatus;
+  message?: string;
+}> {
+  const res = await fetch('/api/admin/change-pin', {
+    method: 'POST',
+    headers: jsonHeadersWithAuth(),
+    body: JSON.stringify({ currentPin, newPin }),
+  });
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, `Gagal menukar PIN (${res.status})`));
+  }
+  const json = (await res.json()) as {
+    status: string;
+    token: string;
+    adminAuthStatus: AdminAuthStatus;
+    message?: string;
+  };
+  setAdminSessionToken(json.token);
+  return json;
+}
 
 type DatasetMutationListener = (
   action: string,
@@ -221,7 +379,7 @@ export async function saveServerGasConfig(mode: BackendMode, gasUrl: string): Pr
   try {
     await fetch('/api/ekoku', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeadersWithAuth(),
       body: JSON.stringify({
         action: 'SAVE_GAS_CONFIG',
         data: { mode, gasUrl: gasUrl.trim() },
@@ -436,7 +594,7 @@ export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolP
     // Mirror ke pelayan tempatan secara latar supaya tidak melambatkan simpanan
     void fetch('/api/ekoku', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeadersWithAuth(),
       body: JSON.stringify({ action: 'SAVE_SCHOOL_PROFILE', data: saved }),
     }).catch(() => undefined);
     return saved;
@@ -445,7 +603,7 @@ export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolP
   try {
     const res = await fetch('/api/ekoku', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: jsonHeadersWithAuth(),
       body: JSON.stringify({ action: 'SAVE_SCHOOL_PROFILE', data: normalizedInput }),
     });
     const contentType = res.headers.get('content-type') || '';
@@ -460,7 +618,7 @@ export async function saveSchoolProfile(profile: SchoolProfile): Promise<SchoolP
       return saved;
     }
     if (!res.ok) {
-      throw new Error(`Ralat pelayan (${res.status})`);
+      throw new Error(await parseErrorMessage(res, `Ralat pelayan (${res.status})`));
     }
     const json = await res.json();
     if (json.status === 'error') {
@@ -665,7 +823,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
       }
       void fetch('/api/ekoku', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: jsonHeadersWithAuth(),
         body: JSON.stringify(payload),
       }).catch(() => undefined);
     }
@@ -684,7 +842,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
 
   const res = await fetch('/api/ekoku', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeadersWithAuth(),
     body: JSON.stringify(payload),
   });
   const contentType = res.headers.get('content-type') || '';
@@ -698,7 +856,7 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     return fallbackRes;
   }
   if (!res.ok) {
-    throw new Error(`Ralat pelayan (${res.status})`);
+    throw new Error(await parseErrorMessage(res, `Ralat pelayan (${res.status})`));
   }
   const json = await res.json();
   if (json.status === 'error') {
@@ -779,7 +937,7 @@ export async function saveMembersBatch(
   const res = await fetch('/api/ekoku', {
     method: 'POST',
     cache: 'no-store',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeadersWithAuth(),
     body: JSON.stringify({ action: 'SAVE_MEMBERS_BATCH', data: members }),
   });
   const contentType = res.headers.get('content-type') || '';
@@ -791,7 +949,7 @@ export async function saveMembersBatch(
     return fallback;
   }
   if (!res.ok) {
-    throw new Error(`Ralat pelayan (${res.status})`);
+    throw new Error(await parseErrorMessage(res, `Ralat pelayan (${res.status})`));
   }
   const json = await res.json();
   if (json.status === 'error') {

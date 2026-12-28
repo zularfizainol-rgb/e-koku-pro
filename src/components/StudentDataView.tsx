@@ -20,6 +20,7 @@ import {
   AhliJawatan,
   JAWATAN_PAJSK,
   KategoriUnit,
+  PerananPengguna,
   RegistrationSettings,
   resolveJantina,
   SchoolProfile,
@@ -51,6 +52,7 @@ interface StudentDataViewProps {
   units: UnitCatalogItem[];
   schoolProfile?: SchoolProfile;
   registrationSettings?: RegistrationSettings;
+  role?: PerananPengguna;
   onRefresh: () => Promise<void>;
 }
 
@@ -374,9 +376,12 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   units,
   schoolProfile,
   registrationSettings,
+  role = 'GPK / SU Koku',
   onRefresh,
 }) => {
+  const isGuruMode = role === 'Guru Penasihat';
   const [viewTab, setViewTab] = useState<'students' | 'registration'>('students');
+  const activeViewTab = isGuruMode ? 'students' : viewTab;
   const [showAddNewModal, setShowAddNewModal] = useState(false);
   const unitsBeruniform = useMemo(
     () => units.filter((u) => u.type === 'Unit Beruniform'),
@@ -446,6 +451,16 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
   const [bulkJawatanScope, setBulkJawatanScope] = useState<'all_units' | 'filtered_unit'>('all_units');
   const [bulkUpdatingJawatan, setBulkUpdatingJawatan] = useState(false);
   const [bulkJawatanProgress, setBulkJawatanProgress] = useState('');
+
+  useEffect(() => {
+    if (isGuruMode) {
+      setShowModal(false);
+      setShowAddNewModal(false);
+      setConfirmDeleteStudent(null);
+      setShowBulkJawatanModal(false);
+      setViewTab('students');
+    }
+  }, [isGuruMode]);
 
   const jawatanBulkStats = useMemo(() => {
     const filterKey = unitFilter !== 'Semua' ? normalizeUnitKey(unitFilter) : '';
@@ -1458,83 +1473,97 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            Data Murid Lengkap (4 Unit Kokurikulum) & Import Excel
+            {isGuruMode
+              ? 'Senarai Data Murid (4 Unit Kokurikulum)'
+              : 'Data Murid Lengkap (4 Unit Kokurikulum) & Import Excel'}
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Isi kesemua maklumat unit murid (Unit Beruniform, Kelab & Persatuan, Sukan & Permainan, Rumah Sukan) secara Excel atau borang individu bagi aliran Tahun 4, 5 dan 6.
+            {isGuruMode
+              ? 'Paparan baca sahaja untuk carian, tapisan, cetakan dan eksport Excel data murid.'
+              : 'Isi kesemua maklumat unit murid (Unit Beruniform, Kelab & Persatuan, Sukan & Permainan, Rumah Sukan) secara Excel atau borang individu bagi aliran Tahun 4, 5 dan 6.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowFormatGuide((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-          >
-            <HelpCircle className="w-4 h-4 text-slate-500" />
-            <span>{showFormatGuide ? 'Sembunyi Panduan Format' : 'Lihat Panduan Format'}</span>
-          </button>
+        {!isGuruMode && (
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowFormatGuide((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+            >
+              <HelpCircle className="w-4 h-4 text-slate-500" />
+              <span>{showFormatGuide ? 'Sembunyi Panduan Format' : 'Lihat Panduan Format'}</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={handleDownloadTemplate}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>Muat Turun Templat Excel</span>
-          </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+            >
+              <Download className="w-4 h-4" />
+              <span>Muat Turun Templat Excel</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setShowAddNewModal(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Tambah Murid Baharu (Tahun 4)</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowAddNewModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Tambah Murid Baharu (Tahun 4)</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => openStudentModal()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] whitespace-nowrap cursor-pointer"
-          >
-            <UserPlus className="w-4 h-4" />
-            <span>Daftar Murid (4 Unit)</span>
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => openStudentModal()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] whitespace-nowrap cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Daftar Murid (4 Unit)</span>
+            </button>
+          </div>
+        )}
       </div>
+
+      {isGuruMode && (
+        <div className="px-4 py-3 rounded-xl bg-sky-50 border border-sky-200/80 text-xs font-medium text-[#0F3D5E] no-print">
+          Mod Guru Penasihat: Paparan baca sahaja. Fungsi tambah, edit, padam dan import data murid hanya dibuka kepada GPK / SU Koku.
+        </div>
+      )}
 
       {/* Sub-Tab Switcher */}
-      <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-xl no-print">
-        <button
-          type="button"
-          onClick={() => setViewTab('students')}
-          className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-            viewTab === 'students'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          Senarai &amp; Import Murid
-        </button>
-        <button
-          type="button"
-          onClick={() => setViewTab('registration')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-            viewTab === 'registration'
-              ? 'bg-white text-[#0F3D5E] shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <Settings2 className="w-3.5 h-3.5" />
-          <span>Pendaftaran Ibu Bapa &amp; Kuota</span>
-          {registrationSettings?.isOpen && (
-            <span className="ml-1 inline-block w-2 h-2 rounded-full bg-emerald-500" />
-          )}
-        </button>
-      </div>
+      {!isGuruMode && (
+        <div className="inline-flex items-center p-1 bg-slate-200/70 rounded-xl no-print">
+          <button
+            type="button"
+            onClick={() => setViewTab('students')}
+            className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              activeViewTab === 'students'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Senarai &amp; Import Murid
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewTab('registration')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+              activeViewTab === 'registration'
+                ? 'bg-white text-[#0F3D5E] shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Settings2 className="w-3.5 h-3.5" />
+            <span>Pendaftaran Ibu Bapa &amp; Kuota</span>
+            {registrationSettings?.isOpen && (
+              <span className="ml-1 inline-block w-2 h-2 rounded-full bg-emerald-500" />
+            )}
+          </button>
+        </div>
+      )}
 
-      {viewTab === 'registration' ? (
+      {activeViewTab === 'registration' ? (
         <RegistrationSettingsPanel
           ahli={ahli}
           units={units}
@@ -1564,7 +1593,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       )}
 
       {/* Panduan Format Kemasukan Data Murid (Excel) */}
-      {showFormatGuide && (
+      {!isGuruMode && showFormatGuide && (
         <section className="bg-white border border-slate-200 rounded-xl overflow-hidden no-print">
           <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/70">
             <div>
@@ -1668,6 +1697,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
       )}
 
       {/* Excel Upload Box */}
+      {!isGuruMode && (
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 no-print">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -1879,6 +1909,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           </div>
         )}
       </section>
+      )}
 
       {/* Master Student Directory Table (Grouped per student showing all 4 units) */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet">
@@ -1985,7 +2016,7 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {ahli.length > 0 && (
+            {!isGuruMode && ahli.length > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -2044,13 +2075,15 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                 <th className="py-3 px-4 whitespace-nowrap print:w-[15%] print:px-1.5 print:py-1.5 print:whitespace-normal print:border print:border-slate-300">
                   Rumah Sukan
                 </th>
-                <th className="py-3 px-5 text-right whitespace-nowrap no-print">Tindakan</th>
+                {!isGuruMode && (
+                  <th className="py-3 px-5 text-right whitespace-nowrap no-print">Tindakan</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 print:divide-slate-300">
               {filteredProfiles.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-xs text-slate-500">
+                  <td colSpan={isGuruMode ? 7 : 8} className="py-10 text-center text-xs text-slate-500">
                     Tiada rekod murid ditemui.
                   </td>
                 </tr>
@@ -2135,28 +2168,30 @@ export const StudentDataView: React.FC<StudentDataViewProps> = ({
                         <span className="text-slate-400 print:text-slate-500">Belum diisi</span>
                       )}
                     </td>
-                    <td className="py-3.5 px-5 text-right whitespace-nowrap align-top no-print">
-                      <div className="inline-flex items-center justify-end gap-1">
-                        <button
-                          type="button"
-                          onClick={() => openStudentModal(p)}
-                          title="Edit Murid"
-                          aria-label={`Edit ${p.name}`}
-                          className="p-1.5 text-[#0F3D5E] hover:bg-sky-50 rounded-md transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteStudent(p)}
-                          title="Padam Murid"
-                          aria-label={`Padam ${p.name}`}
-                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
+                    {!isGuruMode && (
+                      <td className="py-3.5 px-5 text-right whitespace-nowrap align-top no-print">
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openStudentModal(p)}
+                            title="Edit Murid"
+                            aria-label={`Edit ${p.name}`}
+                            className="p-1.5 text-[#0F3D5E] hover:bg-sky-50 rounded-md transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteStudent(p)}
+                            title="Padam Murid"
+                            aria-label={`Padam ${p.name}`}
+                            className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
                   </tr>
                 ))
               )}

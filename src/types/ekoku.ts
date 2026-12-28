@@ -150,6 +150,11 @@ export const DEFAULT_REGISTRATION_SETTINGS: RegistrationSettings = {
   unitRules: {},
 };
 
+export interface AdminAuthStatus {
+  configured: boolean;
+  source: 'env' | 'db' | 'none';
+}
+
 export interface EkokuDataset {
   status: 'success' | 'error';
   message?: string;
@@ -158,6 +163,7 @@ export interface EkokuDataset {
     mode: 'local' | 'gas';
     gasUrl?: string;
   };
+  adminAuthStatus?: AdminAuthStatus;
   units?: UnitCatalogItem[];
   reports: LaporanOPR[];
   takwim: TakwimItem[];

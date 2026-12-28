@@ -6,20 +6,25 @@ import {
   FileSpreadsheet,
   FileText,
   LayoutDashboard,
+  Lock,
   Menu,
   RefreshCw,
+  ShieldCheck,
   UserSearch,
   Users,
   X,
 } from 'lucide-react';
-import { EkokuDataset, LaporanOPR, PerananPengguna } from './types/ekoku';
+import { AdminAuthStatus, EkokuDataset, LaporanOPR, PerananPengguna } from './types/ekoku';
 import {
+  fetchAdminAuthStatus,
   fetchEkokuData,
+  getAdminSessionToken,
   getBackendMode,
   isStaticFallbackMode,
+  logoutAdminPin,
   saveGasUrl,
-  saveServerGasConfig,
   setBackendMode,
+  subscribeAdminAuthExpired,
   subscribeDatasetMutation,
 } from './services/ekokuApi';
 import { applyDatasetMutation } from './utils/datasetPatch';
@@ -32,6 +37,7 @@ import { TakwimView } from './components/TakwimView';
 import { SilibusCartaView } from './components/SilibusCartaView';
 import { SettingsGasView } from './components/SettingsGasView';
 import { ParentCheckView } from './components/ParentCheckView';
+import { AdminPinModal } from './components/AdminPinModal';
 import { SchoolCrestLogo, Ts25BadgeLogo } from './components/SchoolLogos';
 
 type TabKey =
@@ -64,6 +70,12 @@ export default function App() {
     }
     return 'GPK / SU Koku';
   });
+  const [adminAuthStatus, setAdminAuthStatus] = useState<AdminAuthStatus>({
+    configured: false,
+    source: 'none',
+  });
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinModalMode, setPinModalMode] = useState<'setup' | 'login'>('login');
   const [data, setData] = useState<EkokuDataset | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -86,13 +98,20 @@ export default function App() {
         if (gasParam && gasParam.startsWith('https://script.google.com/')) {
           saveGasUrl(gasParam);
           setBackendMode('gas');
-          if (params.get('role') === 'guru') {
-            void saveServerGasConfig('gas', gasParam);
-          }
         }
       }
       const result = await fetchEkokuData();
       setData(result);
+      const nextAuthStatus =
+        result.adminAuthStatus || (await fetchAdminAuthStatus()) || {
+          configured: false,
+          source: 'none' as const,
+        };
+      setAdminAuthStatus(nextAuthStatus);
+      if (nextAuthStatus.configured && !getAdminSessionToken()) {
+        setRole('Guru Penasihat');
+        setActiveTab((prev) => (prev === 'settings' ? 'dashboard' : prev));
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat turun data e-Koku.');
     } finally {
@@ -110,6 +129,13 @@ export default function App() {
       fetchEkokuData()
         .then((result) => {
           setData(result);
+          if (result.adminAuthStatus) {
+            setAdminAuthStatus(result.adminAuthStatus);
+            if (result.adminAuthStatus.configured && !getAdminSessionToken()) {
+              setRole('Guru Penasihat');
+              setActiveTab((prev) => (prev === 'settings' ? 'dashboard' : prev));
+            }
+          }
         })
         .catch(() => {
           // Abaikan ralat segerak latar senyap; paparan semasa sudah dikemas kini
@@ -122,17 +148,58 @@ export default function App() {
     const unsubscribe = subscribeDatasetMutation((action, payload, response) => {
       setData((prev) => (prev ? applyDatasetMutation(prev, action, payload, response) : prev));
     });
+    const unsubscribeAuth = subscribeAdminAuthExpired(() => {
+      setRole('Guru Penasihat');
+      setActiveTab((prev) => (prev === 'settings' ? 'dashboard' : prev));
+    });
     return () => {
       unsubscribe();
+      unsubscribeAuth();
       if (bgSyncTimerRef.current) {
         clearTimeout(bgSyncTimerRef.current);
       }
     };
   }, [loadData]);
 
+  const isGuruMode = role === 'Guru Penasihat';
+  const visibleNavItems = useMemo(
+    () => (isGuruMode ? NAV_ITEMS.filter((item) => item.key !== 'settings') : NAV_ITEMS),
+    [isGuruMode]
+  );
+
+  useEffect(() => {
+    if (isGuruMode && activeTab === 'settings') {
+      setActiveTab('dashboard');
+    }
+  }, [isGuruMode, activeTab]);
+
   function handleNavigate(tab: TabKey) {
+    if (isGuruMode && tab === 'settings') {
+      setActiveTab('dashboard');
+      setMobileMenuOpen(false);
+      return;
+    }
     setActiveTab(tab);
     setMobileMenuOpen(false);
+  }
+
+  function handleOpenPinModal(targetMode: 'setup' | 'login') {
+    setMobileMenuOpen(false);
+    setPinModalMode(targetMode);
+    setPinModalOpen(true);
+  }
+
+  async function handleLockToGuru() {
+    await logoutAdminPin();
+    setRole('Guru Penasihat');
+    setActiveTab((prev) => (prev === 'settings' ? 'dashboard' : prev));
+    setMobileMenuOpen(false);
+  }
+
+  function handlePinSuccess(nextStatus: AdminAuthStatus) {
+    setAdminAuthStatus(nextStatus);
+    setRole('GPK / SU Koku');
+    setPinModalOpen(false);
   }
 
   function handleOpenReport(rep: LaporanOPR) {
@@ -148,7 +215,7 @@ export default function App() {
     }
   }
 
-  const currentNavLabel = NAV_ITEMS.find((n) => n.key === activeTab)?.label || 'Dashboard';
+  const currentNavLabel = visibleNavItems.find((n) => n.key === activeTab)?.label || 'Dashboard';
   const backendMode = getBackendMode();
   const schoolProfile = data?.schoolProfile;
   const effectiveUnits = useMemo(
@@ -262,7 +329,7 @@ export default function App() {
         </div>
 
         <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto" aria-label="Navigasi Utama">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.key;
             return (
@@ -285,18 +352,59 @@ export default function App() {
 
         {/* Role & Source Footer */}
         <div className="p-4 border-t border-slate-800 space-y-3">
-          <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1.5">
-              Peranan Pengguna Aktif
-            </label>
-            <select
-              value={role}
-              onChange={(e) => setRole(e.target.value as PerananPengguna)}
-              className="w-full px-3 py-2 text-xs font-semibold text-white bg-slate-900 border border-slate-700 rounded-lg"
-            >
-              <option value="GPK / SU Koku">GPK / SU Koku</option>
-              <option value="Guru Penasihat">Guru Penasihat</option>
-            </select>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-400">Mod Aktif</span>
+              <span
+                className={`font-semibold ${
+                  isGuruMode ? 'text-sky-300' : 'text-emerald-300'
+                }`}
+              >
+                {isGuruMode ? 'Guru Penasihat' : 'GPK / SU Koku'}
+              </span>
+            </div>
+
+            {isGuruMode ? (
+              <button
+                type="button"
+                onClick={() =>
+                  handleOpenPinModal(adminAuthStatus.configured ? 'login' : 'setup')
+                }
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-sky-600/20 hover:bg-sky-600/30 border border-sky-400/30 rounded-lg transition-colors cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5 text-sky-300" />
+                <span>
+                  {adminAuthStatus.configured
+                    ? 'Buka Mod GPK (PIN)'
+                    : 'Tetapkan PIN GPK'}
+                </span>
+              </button>
+            ) : (
+              <div className="space-y-1.5">
+                {!adminAuthStatus.configured && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenPinModal('setup')}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 rounded-lg transition-colors cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Tetapkan PIN &amp; Kunci</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLockToGuru}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  <span>
+                    {adminAuthStatus.configured
+                      ? 'Kunci ke Mod Guru'
+                      : 'Tukar ke Mod Guru'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
           <div className="text-xs text-slate-400 flex items-center justify-between">
             <span>Sumber Data</span>
@@ -348,7 +456,7 @@ export default function App() {
               </button>
             </div>
             <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-              {NAV_ITEMS.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.key;
                 return (
@@ -368,18 +476,58 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className="p-4 border-t border-slate-800">
-              <label className="block text-xs font-medium text-slate-400 mb-1.5">
-                Peranan Pengguna Aktif
-              </label>
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as PerananPengguna)}
-                className="w-full px-3 py-2 text-xs font-semibold text-white bg-slate-900 border border-slate-700 rounded-lg"
-              >
-                <option value="GPK / SU Koku">GPK / SU Koku</option>
-                <option value="Guru Penasihat">Guru Penasihat</option>
-              </select>
+            <div className="p-4 border-t border-slate-800 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">Mod Aktif</span>
+                <span
+                  className={`font-semibold ${
+                    isGuruMode ? 'text-sky-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {isGuruMode ? 'Guru Penasihat' : 'GPK / SU Koku'}
+                </span>
+              </div>
+              {isGuruMode ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenPinModal(adminAuthStatus.configured ? 'login' : 'setup')
+                  }
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-sky-600/20 hover:bg-sky-600/30 border border-sky-400/30 rounded-lg cursor-pointer"
+                >
+                  <Lock className="w-3.5 h-3.5 text-sky-300" />
+                  <span>
+                    {adminAuthStatus.configured
+                      ? 'Buka Mod GPK (PIN)'
+                      : 'Tetapkan PIN GPK'}
+                  </span>
+                </button>
+              ) : (
+                <div className="space-y-1.5">
+                  {!adminAuthStatus.configured && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPinModal('setup')}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/30 rounded-lg cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Tetapkan PIN &amp; Kunci</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleLockToGuru}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 text-slate-400" />
+                    <span>
+                      {adminAuthStatus.configured
+                        ? 'Kunci ke Mod Guru'
+                        : 'Tukar ke Mod Guru'}
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           </aside>
         </div>
@@ -427,13 +575,15 @@ export default function App() {
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
               <p className="text-sm font-medium text-red-800">{error}</p>
               <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                <button
-                  type="button"
-                  onClick={() => handleNavigate('settings')}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                >
-                  Buka Tetapan &amp; GAS
-                </button>
+                {!isGuruMode && (
+                  <button
+                    type="button"
+                    onClick={() => handleNavigate('settings')}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-[#0F3D5E] bg-white border border-[#0F3D5E]/30 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                  >
+                    Buka Tetapan &amp; GAS
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => loadData(false)}
@@ -445,7 +595,7 @@ export default function App() {
             </div>
           )}
 
-          {!error && isStaticFallbackMode() && activeTab !== 'settings' && (
+          {!error && isStaticFallbackMode() && activeTab !== 'settings' && !isGuruMode && (
             <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
               <p className="text-xs sm:text-sm font-medium text-amber-900">
                 Aplikasi berjalan dalam mod pelayar statik. Untuk perkongsian data ramai guru serentak, sambungkan Google Sheets &amp; Apps Script di menu <strong>Tetapan &amp; GAS</strong>.
@@ -502,6 +652,7 @@ export default function App() {
                   units={effectiveUnits}
                   schoolProfile={data.schoolProfile}
                   registrationSettings={data.registrationSettings}
+                  role={role}
                   onRefresh={scheduleBackgroundRefresh}
                 />
               )}
@@ -548,23 +699,34 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'settings' && (
+              {activeTab === 'settings' && !isGuruMode && (
                 <SettingsGasView
                   schoolProfile={data.schoolProfile}
                   units={effectiveUnits}
+                  adminAuthStatus={adminAuthStatus}
+                  onAdminAuthChanged={setAdminAuthStatus}
                   onConfigUpdated={() => loadData(false)}
                 />
               )}
             </>
-          ) : activeTab === 'settings' ? (
+          ) : activeTab === 'settings' && !isGuruMode ? (
             <SettingsGasView
               schoolProfile={undefined}
               units={[]}
+              adminAuthStatus={adminAuthStatus}
+              onAdminAuthChanged={setAdminAuthStatus}
               onConfigUpdated={() => loadData(false)}
             />
           ) : null}
         </main>
       </div>
+
+      <AdminPinModal
+        open={pinModalOpen}
+        mode={pinModalMode}
+        onClose={() => setPinModalOpen(false)}
+        onSuccess={handlePinSuccess}
+      />
     </div>
   );
 }

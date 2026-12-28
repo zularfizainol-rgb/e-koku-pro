@@ -17,10 +17,14 @@ import {
   Layers,
   Pencil,
   Plus,
+  ShieldCheck,
+  KeyRound,
+  Lock,
   X,
 } from 'lucide-react';
 import {
   BackendMode,
+  changeAdminPin,
   DEFAULT_SCHOOL_PROFILE,
   getBackendMode,
   getLocalSchoolProfile,
@@ -33,9 +37,11 @@ import {
   saveSchoolProfile,
   saveServerGasConfig,
   setBackendMode,
+  setupAdminPin,
   testGasConnection,
 } from '../services/ekokuApi';
 import {
+  AdminAuthStatus,
   KategoriUnit,
   KATEGORI_UNIT_LIST,
   SchoolProfile,
@@ -48,6 +54,8 @@ import { SchoolCrestLogo, Ts25BadgeLogo } from './SchoolLogos';
 interface SettingsGasViewProps {
   schoolProfile?: SchoolProfile;
   units: UnitCatalogItem[];
+  adminAuthStatus?: AdminAuthStatus;
+  onAdminAuthChanged?: (status: AdminAuthStatus) => void;
   onConfigUpdated: () => Promise<void>;
 }
 
@@ -99,8 +107,20 @@ const SHEET_SCHEMA = [
 export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
   schoolProfile,
   units,
+  adminAuthStatus,
+  onAdminAuthChanged,
   onConfigUpdated,
 }) => {
+  // GPK PIN security state
+  const [currentPin, setCurrentPin] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [confirmNewPin, setConfirmNewPin] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+  const [pinFeedback, setPinFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   // School profile state
   const [schoolName, setSchoolName] = useState(
     schoolProfile?.schoolName || DEFAULT_SCHOOL_PROFILE.schoolName
@@ -543,6 +563,64 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
     }
   }
 
+  async function handleSavePin(e: React.FormEvent) {
+    e.preventDefault();
+    setPinFeedback(null);
+    const trimmedNew = newPin.trim();
+    if (trimmedNew.length < 4 || trimmedNew.length > 128) {
+      setPinFeedback({
+        type: 'error',
+        text: 'PIN / kata laluan baharu mestilah antara 4 hingga 128 aksara.',
+      });
+      return;
+    }
+    if (trimmedNew !== confirmNewPin.trim()) {
+      setPinFeedback({
+        type: 'error',
+        text: 'Pengesahan PIN / kata laluan baharu tidak sepadan.',
+      });
+      return;
+    }
+
+    setSavingPin(true);
+    try {
+      const isFirstSetup = !adminAuthStatus?.configured;
+      if (isFirstSetup) {
+        const res = await setupAdminPin(trimmedNew);
+        onAdminAuthChanged?.(res.adminAuthStatus);
+        setPinFeedback({
+          type: 'success',
+          text: 'PIN GPK / SU Koku berjaya diaktifkan. Pengguna baharu kini akan bermula dalam Mod Guru Penasihat.',
+        });
+      } else {
+        if (!currentPin.trim()) {
+          setPinFeedback({
+            type: 'error',
+            text: 'Sila masukkan PIN / kata laluan semasa.',
+          });
+          setSavingPin(false);
+          return;
+        }
+        const res = await changeAdminPin(currentPin.trim(), trimmedNew);
+        onAdminAuthChanged?.(res.adminAuthStatus);
+        setPinFeedback({
+          type: 'success',
+          text: 'PIN GPK / SU Koku berjaya dikemas kini.',
+        });
+      }
+      setCurrentPin('');
+      setNewPin('');
+      setConfirmNewPin('');
+    } catch (err) {
+      setPinFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengemas kini PIN GPK / SU Koku.',
+      });
+    } finally {
+      setSavingPin(false);
+    }
+  }
+
   return (
     <div className="space-y-6 max-w-4xl">
       <div>
@@ -551,6 +629,120 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
         </h1>
         <p className="text-sm text-slate-500 mt-0.5">
           Kemas kini identiti sekolah (untuk kepala surat OPR & bar sisi), pautan perkongsian guru serentak, serta pangkalan data Google Apps Script.
+        </p>
+      </div>
+
+      {/* SECTION 0: Keselamatan & PIN Mod GPK / SU Koku */}
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-5 h-5 text-[#0F3D5E] shrink-0 mt-0.5" />
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Keselamatan &amp; PIN Mod GPK / SU Koku
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Melindungi menu Tetapan &amp; GAS serta fungsi tambah, edit, import dan padam Data Murid daripada akses guru biasa. Takwim dan Laporan OPR kekal dibuka seperti biasa.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`text-xs font-semibold whitespace-nowrap ${
+              adminAuthStatus?.configured ? 'text-emerald-700' : 'text-amber-700'
+            }`}
+          >
+            {adminAuthStatus?.configured ? 'PIN Aktif' : 'Belum Ditetapkan'}
+          </span>
+        </div>
+
+        {pinFeedback && (
+          <div
+            className={`flex items-start gap-2.5 p-3.5 rounded-lg border text-xs font-medium ${
+              pinFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border-red-200 text-red-800'
+            }`}
+          >
+            {pinFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            )}
+            <span>{pinFeedback.text}</span>
+          </div>
+        )}
+
+        {adminAuthStatus?.source === 'env' ? (
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5 text-xs text-slate-700">
+            <Lock className="w-4 h-4 text-[#0F3D5E] shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              PIN GPK / SU Koku sedang dikawal melalui tetapan rahsia pelayan (<strong>GPK_ADMIN_PIN</strong>). Untuk menukar PIN ini, kemas kini nilai tersebut di tetapan rahsia aplikasi.
+            </p>
+          </div>
+        ) : (
+          <form onSubmit={handleSavePin} className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+            {adminAuthStatus?.configured && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  PIN / Kata Laluan Semasa
+                </label>
+                <input
+                  type="password"
+                  value={currentPin}
+                  onChange={(e) => setCurrentPin(e.target.value)}
+                  autoComplete="current-password"
+                  placeholder="Masukkan PIN semasa"
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+                />
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                PIN / Kata Laluan Baharu
+              </label>
+              <input
+                type="password"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Minimum 4 aksara"
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Sahkan PIN Baharu
+              </label>
+              <input
+                type="password"
+                value={confirmNewPin}
+                onChange={(e) => setConfirmNewPin(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Taip semula PIN baharu"
+                className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+              />
+            </div>
+            <div className={adminAuthStatus?.configured ? 'md:col-span-3 flex justify-end pt-1' : 'flex justify-end md:justify-start'}>
+              <button
+                type="submit"
+                disabled={savingPin}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>
+                  {savingPin
+                    ? 'Menyimpan...'
+                    : adminAuthStatus?.configured
+                      ? 'Tukar PIN GPK'
+                      : 'Aktifkan PIN GPK'}
+                </span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        <p className="text-[11px] text-slate-500 leading-relaxed">
+          Nota: Di Mod Pelayan Aplikasi, sekatan PIN dikuatkuasakan di pelayan dan di antara muka. Jika menggunakan sambungan Google Sheets (GAS) terus daripada pelayar, PIN melindungi paparan menu &amp; butang suntingan dalam aplikasi ini.
         </p>
       </div>
 

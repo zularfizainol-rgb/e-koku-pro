@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
@@ -21,6 +22,7 @@ interface DatabaseState {
     mode: 'local' | 'gas';
     gasUrl: string;
   };
+  adminAuthHash?: string;
   units?: Array<{
     name: string;
     type: string;
@@ -398,12 +400,282 @@ function inlineLocalUploadLogo(rawLogo?: string): string {
   }
 }
 
+const ADMIN_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const ADMIN_RATE_WINDOW_MS = 5 * 60 * 1000;
+const ADMIN_MAX_FAILED_ATTEMPTS = 5;
+
+const ADMIN_ONLY_ACTIONS = new Set([
+  'SAVE_UNIT',
+  'SAVE_UNITS',
+  'UPDATE_UNIT',
+  'DELETE_UNIT',
+  'CLEAR_UNITS',
+  'SAVE_SCHOOL_PROFILE',
+  'SAVE_GAS_CONFIG',
+  'SAVE_MEMBER',
+  'SAVE_MEMBERS_BATCH',
+  'SET_DEFAULT_JAWATAN_AKTIF',
+  'SAVE_REGISTRATION_SETTINGS',
+  'SYNC_AND_CLEAN_DB',
+  'CLEAR_ALL_DATA',
+  'DELETE_STUDENT',
+  'DELETE_MEMBER',
+]);
+
+const adminSessions = new Map<string, number>();
+const failedAdminAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function getEnvAdminPin(): string {
+  const raw = String(process.env.GPK_ADMIN_PIN || '').trim();
+  return raw.length >= 4 ? raw : '';
+}
+
+function getAdminAuthStatus(db: DatabaseState): {
+  configured: boolean;
+  source: 'env' | 'db' | 'none';
+} {
+  if (getEnvAdminPin()) return { configured: true, source: 'env' };
+  if (db.adminAuthHash && db.adminAuthHash.includes(':')) {
+    return { configured: true, source: 'db' };
+  }
+  return { configured: false, source: 'none' };
+}
+
+function isAdminPinConfigured(db: DatabaseState): boolean {
+  return getAdminAuthStatus(db).configured;
+}
+
+function hashAdminPin(pin: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pin, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyScryptHash(pin: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [saltHex, keyHex] = parts;
+  if (!saltHex || !keyHex) return false;
+  try {
+    const derived = crypto.scryptSync(pin, saltHex, 64);
+    const expected = Buffer.from(keyHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function verifyPlainSecret(input: string, expected: string): boolean {
+  const hashA = crypto.createHash('sha256').update(input, 'utf8').digest();
+  const hashB = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function verifyAdminPin(pin: string, db: DatabaseState): boolean {
+  const envPin = getEnvAdminPin();
+  if (envPin) return verifyPlainSecret(pin, envPin);
+  if (db.adminAuthHash) return verifyScryptHash(pin, db.adminAuthHash);
+  return false;
+}
+
+function issueAdminSessionToken(): string {
+  const now = Date.now();
+  for (const [tok, exp] of adminSessions.entries()) {
+    if (exp <= now) adminSessions.delete(tok);
+  }
+  const token = crypto.randomBytes(32).toString('hex');
+  adminSessions.set(token, now + ADMIN_SESSION_TTL_MS);
+  return token;
+}
+
+function extractBearerToken(req: express.Request): string {
+  const header = String(req.headers.authorization || '').trim();
+  if (!header.toLowerCase().startsWith('bearer ')) return '';
+  return header.slice(7).trim();
+}
+
+function getValidAdminToken(req: express.Request): string | null {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const exp = adminSessions.get(token);
+  if (!exp) return null;
+  if (exp <= Date.now()) {
+    adminSessions.delete(token);
+    return null;
+  }
+  return token;
+}
+
+function checkRateLimit(clientKey: string): boolean {
+  const now = Date.now();
+  const entry = failedAdminAttempts.get(clientKey);
+  if (!entry || entry.resetAt <= now) return true;
+  return entry.count < ADMIN_MAX_FAILED_ATTEMPTS;
+}
+
+function recordFailedAttempt(clientKey: string): void {
+  const now = Date.now();
+  const entry = failedAdminAttempts.get(clientKey);
+  if (!entry || entry.resetAt <= now) {
+    failedAdminAttempts.set(clientKey, { count: 1, resetAt: now + ADMIN_RATE_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
+function clearFailedAttempts(clientKey: string): void {
+  failedAdminAttempts.delete(clientKey);
+}
+
 async function startServer() {
   ensureStorage();
   const app = express();
 
   app.use(express.json({ limit: '35mb' }));
   app.use('/uploads', express.static(UPLOADS_DIR));
+
+  app.get('/api/admin/status', (_req, res) => {
+    try {
+      const db = readDb();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ status: 'success', adminAuthStatus: getAdminAuthStatus(db) });
+    } catch (err) {
+      res.status(500).json({ status: 'error', message: String(err) });
+    }
+  });
+
+  app.post('/api/admin/setup', (req, res) => {
+    try {
+      const db = readDb();
+      if (isAdminPinConfigured(db)) {
+        res.status(409).json({
+          status: 'error',
+          message: 'PIN GPK / SU Koku telah pun ditetapkan. Sila log masuk menggunakan PIN sedia ada.',
+        });
+        return;
+      }
+      const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+      if (pin.length < 4 || pin.length > 128) {
+        res.status(400).json({
+          status: 'error',
+          message: 'PIN / kata laluan mestilah antara 4 hingga 128 aksara.',
+        });
+        return;
+      }
+      db.adminAuthHash = hashAdminPin(pin);
+      writeDb(db);
+      const token = issueAdminSessionToken();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        status: 'success',
+        token,
+        adminAuthStatus: getAdminAuthStatus(db),
+        message: 'PIN GPK / SU Koku berjaya ditetapkan.',
+      });
+    } catch (err) {
+      res.status(500).json({ status: 'error', message: String(err) });
+    }
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    try {
+      const clientKey = String(req.ip || req.socket.remoteAddress || 'unknown');
+      if (!checkRateLimit(clientKey)) {
+        res.status(429).json({
+          status: 'error',
+          message: 'Terlalu banyak percubaan PIN salah. Sila tunggu 5 minit dan cuba semula.',
+        });
+        return;
+      }
+      const db = readDb();
+      if (!isAdminPinConfigured(db)) {
+        res.status(409).json({
+          status: 'error',
+          code: 'ADMIN_PIN_NOT_SETUP',
+          message: 'PIN GPK / SU Koku belum ditetapkan lagi.',
+        });
+        return;
+      }
+      const pin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : '';
+      if (!pin || !verifyAdminPin(pin, db)) {
+        recordFailedAttempt(clientKey);
+        res.status(401).json({
+          status: 'error',
+          message: 'PIN / kata laluan GPK tidak sah.',
+        });
+        return;
+      }
+      clearFailedAttempts(clientKey);
+      const token = issueAdminSessionToken();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        status: 'success',
+        token,
+        adminAuthStatus: getAdminAuthStatus(db),
+        message: 'Mod GPK / SU Koku berjaya dibuka.',
+      });
+    } catch (err) {
+      res.status(500).json({ status: 'error', message: String(err) });
+    }
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    const token = extractBearerToken(req);
+    if (token) adminSessions.delete(token);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ status: 'success', message: 'Sesi Mod GPK / SU Koku telah dikunci.' });
+  });
+
+  app.post('/api/admin/change-pin', (req, res) => {
+    try {
+      if (!getValidAdminToken(req)) {
+        res.status(401).json({
+          status: 'error',
+          code: 'ADMIN_AUTH_REQUIRED',
+          message: 'Sesi GPK / SU Koku diperlukan untuk menukar PIN.',
+        });
+        return;
+      }
+      if (getEnvAdminPin()) {
+        res.status(409).json({
+          status: 'error',
+          message: 'PIN ini diurus melalui tetapan rahsia pelayan (GPK_ADMIN_PIN). Kemas kini di situ untuk menukar PIN.',
+        });
+        return;
+      }
+      const db = readDb();
+      const currentPin = typeof req.body?.currentPin === 'string' ? req.body.currentPin.trim() : '';
+      const newPin = typeof req.body?.newPin === 'string' ? req.body.newPin.trim() : '';
+      if (!currentPin || !verifyAdminPin(currentPin, db)) {
+        res.status(401).json({
+          status: 'error',
+          message: 'PIN / kata laluan semasa tidak sah.',
+        });
+        return;
+      }
+      if (newPin.length < 4 || newPin.length > 128) {
+        res.status(400).json({
+          status: 'error',
+          message: 'PIN / kata laluan baharu mestilah antara 4 hingga 128 aksara.',
+        });
+        return;
+      }
+      db.adminAuthHash = hashAdminPin(newPin);
+      writeDb(db);
+      adminSessions.clear();
+      const token = issueAdminSessionToken();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        status: 'success',
+        token,
+        adminAuthStatus: getAdminAuthStatus(db),
+        message: 'PIN GPK / SU Koku berjaya dikemas kini.',
+      });
+    } catch (err) {
+      res.status(500).json({ status: 'error', message: String(err) });
+    }
+  });
 
   // Built-in API mirroring the exact GAS doGet / doPost specification
   app.get('/api/ekoku', (_req, res) => {
@@ -439,6 +711,7 @@ async function startServer() {
           ts25Logo: '',
         },
         gasConfig: db.gasConfig,
+        adminAuthStatus: getAdminAuthStatus(db),
         units: Array.isArray(db.units) ? db.units : [],
         reports: [...db.reports].sort((a, b) => b.id - a.id),
         takwim: db.takwim,
@@ -464,6 +737,20 @@ async function startServer() {
     try {
       const { action, data } = req.body || {};
       const db = readDb();
+
+      if (
+        typeof action === 'string' &&
+        ADMIN_ONLY_ACTIONS.has(action) &&
+        isAdminPinConfigured(db) &&
+        !getValidAdminToken(req)
+      ) {
+        res.status(401).json({
+          status: 'error',
+          code: 'ADMIN_AUTH_REQUIRED',
+          message: 'Akses ditolak. Sila buka Mod GPK / SU Koku menggunakan PIN untuk melakukan tindakan ini.',
+        });
+        return;
+      }
 
       if (action === 'SAVE_UNIT') {
         upsertUnitEntry(db, data?.name, data?.type);
