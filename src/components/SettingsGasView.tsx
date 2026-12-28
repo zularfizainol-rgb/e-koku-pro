@@ -759,7 +759,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
         )}
 
         <p className="text-[11px] text-slate-500 leading-relaxed">
-          Nota: Di Mod Pelayan Aplikasi, sekatan PIN dikuatkuasakan di pelayan dan di antara muka. Jika menggunakan sambungan Google Sheets (GAS) terus daripada pelayar, PIN melindungi paparan menu &amp; butang suntingan dalam aplikasi ini.
+          Nota: Di Mod Pelayan Aplikasi, sekatan PIN dikuatkuasakan di pelayan. Di Mod Google Sheets (GAS), pastikan anda menggunakan <strong>Kod Apps Script (Code.gs) terkini</strong> di bawah (Deploy &gt; Manage deployments &gt; New version) supaya PIN disimpan secara kekal di Google Apps Script dan kekal aktif selepas deploy.
         </p>
       </div>
 

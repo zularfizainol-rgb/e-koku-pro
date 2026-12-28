@@ -1,14 +1,24 @@
 import express from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 
 const PORT = Number(process.env.PORT) || 3000;
 const BASE_DIR = import.meta.dirname || process.cwd();
-const DATA_DIR = path.resolve(BASE_DIR, '.data');
-const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
-const DB_FILE = path.join(DATA_DIR, 'ekoku-db.json');
+let DATA_DIR = path.resolve(BASE_DIR, '.data');
+let UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+let DB_FILE = path.join(DATA_DIR, 'ekoku-db.json');
+
+function switchToFallbackDataDir() {
+  const fallbackRoot = path.join(os.tmpdir(), 'ekoku-pro-data');
+  if (DATA_DIR === fallbackRoot) return;
+  DATA_DIR = fallbackRoot;
+  UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
+  DB_FILE = path.join(DATA_DIR, 'ekoku-db.json');
+  console.warn(`Direktori .data tidak boleh ditulis; menggunakan storan sementara di ${DATA_DIR}`);
+}
 
 interface DatabaseState {
   schoolProfile?: {
@@ -328,20 +338,34 @@ function buildSeedDatabase(): DatabaseState {
 }
 
 function ensureStorage() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-  if (!fs.existsSync(DB_FILE)) {
-    fs.writeFileSync(DB_FILE, JSON.stringify(buildSeedDatabase(), null, 2), 'utf-8');
-    return;
-  }
   try {
-    const existing = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) as DatabaseState;
-    if (!Array.isArray(existing.units)) {
-      existing.units = [];
-      fs.writeFileSync(DB_FILE, JSON.stringify(existing, null, 2), 'utf-8');
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+    if (!fs.existsSync(DB_FILE)) {
+      fs.writeFileSync(DB_FILE, JSON.stringify(buildSeedDatabase(), null, 2), 'utf-8');
+      return;
     }
-  } catch {
-    // Ignore parse edge-cases and let readDb handle normally
+    try {
+      const existing = JSON.parse(fs.readFileSync(DB_FILE, 'utf-8')) as DatabaseState;
+      if (!Array.isArray(existing.units)) {
+        existing.units = [];
+        fs.writeFileSync(DB_FILE, JSON.stringify(existing, null, 2), 'utf-8');
+      }
+    } catch {
+      // Ignore parse edge-cases and let readDb handle normally
+    }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
+      switchToFallbackDataDir();
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+      if (!fs.existsSync(DB_FILE)) {
+        fs.writeFileSync(DB_FILE, JSON.stringify(buildSeedDatabase(), null, 2), 'utf-8');
+      }
+      return;
+    }
+    throw err;
   }
 }
 
@@ -353,9 +377,23 @@ function readDb(): DatabaseState {
 
 function writeDb(db: DatabaseState) {
   ensureStorage();
-  const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
-  fs.renameSync(tmpFile, DB_FILE);
+  const writeOnce = () => {
+    const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, DB_FILE);
+  };
+  try {
+    writeOnce();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EROFS' || code === 'EACCES' || code === 'EPERM') {
+      switchToFallbackDataDir();
+      ensureStorage();
+      writeOnce();
+      return;
+    }
+    throw err;
+  }
 }
 
 function saveBase64Local(base64Data: string, fileName: string): string {

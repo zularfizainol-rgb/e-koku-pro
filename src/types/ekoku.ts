@@ -152,7 +152,7 @@ export const DEFAULT_REGISTRATION_SETTINGS: RegistrationSettings = {
 
 export interface AdminAuthStatus {
   configured: boolean;
-  source: 'env' | 'db' | 'none';
+  source: 'env' | 'db' | 'gas' | 'none';
 }
 
 export interface EkokuDataset {

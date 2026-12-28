@@ -766,6 +766,7 @@ function doGet() {
 
     return jsonOut_({
       status: 'success',
+      adminAuthStatus: getAdminAuthStatusGas_(),
       schoolProfile: schoolProfile,
       registrationSettings: regSettings,
       units: units,
@@ -781,10 +782,178 @@ function doGet() {
   }
 }
 
+var ADMIN_HASH_PROP_ = 'GPK_ADMIN_HASH';
+var ADMIN_TOKEN_PREFIX_ = 'EKOKU_ADMIN_TOK_';
+var ADMIN_TOKEN_TTL_SEC_ = 21600; // 6 jam (had maksimum CacheService)
+var ADMIN_ONLY_GAS_ACTIONS_ = {
+  SAVE_UNIT: true,
+  SAVE_UNITS: true,
+  UPDATE_UNIT: true,
+  DELETE_UNIT: true,
+  CLEAR_UNITS: true,
+  SAVE_SCHOOL_PROFILE: true,
+  SAVE_MEMBER: true,
+  SAVE_MEMBERS_BATCH: true,
+  SET_DEFAULT_JAWATAN_AKTIF: true,
+  SAVE_REGISTRATION_SETTINGS: true,
+  SYNC_AND_CLEAN_DB: true,
+  CLEAR_ALL_DATA: true,
+  DELETE_STUDENT: true,
+  DELETE_MEMBER: true
+};
+
+function bytesToHexGas_(bytes) {
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var b = bytes[i];
+    if (b < 0) b += 256;
+    var s = b.toString(16);
+    hex += s.length === 1 ? '0' + s : s;
+  }
+  return hex;
+}
+
+function timingSafeEqualGas_(a, b) {
+  var sa = String(a || '');
+  var sb = String(b || '');
+  var len = Math.max(sa.length, sb.length);
+  var diff = sa.length ^ sb.length;
+  for (var i = 0; i < len; i++) {
+    var ca = i < sa.length ? sa.charCodeAt(i) : 0;
+    var cb = i < sb.length ? sb.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
+  }
+  return diff === 0;
+}
+
+function hashPinGas_(pin, salt) {
+  var acc = String(salt) + ':' + String(pin);
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, acc, Utilities.Charset.UTF_8);
+  for (var i = 0; i < 600; i++) {
+    digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytesToHexGas_(digest) + ':' + String(salt), Utilities.Charset.UTF_8);
+  }
+  return bytesToHexGas_(digest);
+}
+
+function getAdminAuthStatusGas_() {
+  var stored = String(PropertiesService.getScriptProperties().getProperty(ADMIN_HASH_PROP_) || '');
+  if (stored && stored.indexOf(':') > 0) {
+    return { configured: true, source: 'gas' };
+  }
+  return { configured: false, source: 'none' };
+}
+
+function verifyAdminPinGas_(pin) {
+  var stored = String(PropertiesService.getScriptProperties().getProperty(ADMIN_HASH_PROP_) || '');
+  var sep = stored.indexOf(':');
+  if (sep <= 0) return false;
+  var salt = stored.substring(0, sep);
+  var expected = stored.substring(sep + 1);
+  return timingSafeEqualGas_(hashPinGas_(pin, salt), expected);
+}
+
+function issueAdminTokenGas_() {
+  var tok = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  CacheService.getScriptCache().put(ADMIN_TOKEN_PREFIX_ + tok, '1', ADMIN_TOKEN_TTL_SEC_);
+  return tok;
+}
+
+function isValidAdminTokenGas_(tok) {
+  var clean = String(tok || '').trim();
+  if (!clean) return false;
+  return Boolean(CacheService.getScriptCache().get(ADMIN_TOKEN_PREFIX_ + clean));
+}
+
 function doPost(e) {
   var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
   var action = body.action;
   var data = body.data || {};
+  var adminToken = String(body.adminToken || '');
+
+  if (action === 'ADMIN_STATUS') {
+    return jsonOut_({ status: 'success', adminAuthStatus: getAdminAuthStatusGas_() });
+  }
+
+  if (action === 'ADMIN_LOGOUT') {
+    if (adminToken) {
+      CacheService.getScriptCache().remove(ADMIN_TOKEN_PREFIX_ + adminToken);
+    }
+    return jsonOut_({ status: 'success', message: 'Sesi Mod GPK / SU Koku telah dikunci.' });
+  }
+
+  if (action === 'ADMIN_SETUP' || action === 'ADMIN_LOGIN' || action === 'ADMIN_CHANGE_PIN') {
+    var authLock = LockService.getScriptLock();
+    authLock.waitLock(15000);
+    try {
+      var props = PropertiesService.getScriptProperties();
+      if (action === 'ADMIN_SETUP') {
+        if (getAdminAuthStatusGas_().configured) {
+          return jsonOut_({ status: 'error', message: 'PIN GPK / SU Koku telah pun ditetapkan. Sila log masuk menggunakan PIN sedia ada.' });
+        }
+        var newSetupPin = String(data.pin || '').trim();
+        if (newSetupPin.length < 4 || newSetupPin.length > 128) {
+          return jsonOut_({ status: 'error', message: 'PIN / kata laluan mestilah antara 4 hingga 128 aksara.' });
+        }
+        var setupSalt = Utilities.getUuid().replace(/-/g, '');
+        props.setProperty(ADMIN_HASH_PROP_, setupSalt + ':' + hashPinGas_(newSetupPin, setupSalt));
+        return jsonOut_({
+          status: 'success',
+          token: issueAdminTokenGas_(),
+          adminAuthStatus: { configured: true, source: 'gas' },
+          message: 'PIN GPK / SU Koku berjaya ditetapkan.'
+        });
+      }
+
+      if (action === 'ADMIN_LOGIN') {
+        if (!getAdminAuthStatusGas_().configured) {
+          return jsonOut_({ status: 'error', code: 'ADMIN_PIN_NOT_SETUP', message: 'PIN GPK / SU Koku belum ditetapkan lagi.' });
+        }
+        var loginPin = String(data.pin || '').trim();
+        if (!loginPin || !verifyAdminPinGas_(loginPin)) {
+          return jsonOut_({ status: 'error', message: 'PIN / kata laluan GPK tidak sah.' });
+        }
+        return jsonOut_({
+          status: 'success',
+          token: issueAdminTokenGas_(),
+          adminAuthStatus: { configured: true, source: 'gas' },
+          message: 'Mod GPK / SU Koku berjaya dibuka.'
+        });
+      }
+
+      if (action === 'ADMIN_CHANGE_PIN') {
+        if (!isValidAdminTokenGas_(adminToken)) {
+          return jsonOut_({ status: 'error', code: 'ADMIN_AUTH_REQUIRED', message: 'Sesi GPK / SU Koku diperlukan untuk menukar PIN.' });
+        }
+        var curPin = String(data.currentPin || '').trim();
+        var nextPin = String(data.newPin || '').trim();
+        if (!curPin || !verifyAdminPinGas_(curPin)) {
+          return jsonOut_({ status: 'error', message: 'PIN / kata laluan semasa tidak sah.' });
+        }
+        if (nextPin.length < 4 || nextPin.length > 128) {
+          return jsonOut_({ status: 'error', message: 'PIN / kata laluan baharu mestilah antara 4 hingga 128 aksara.' });
+        }
+        var nextSalt = Utilities.getUuid().replace(/-/g, '');
+        props.setProperty(ADMIN_HASH_PROP_, nextSalt + ':' + hashPinGas_(nextPin, nextSalt));
+        CacheService.getScriptCache().remove(ADMIN_TOKEN_PREFIX_ + adminToken);
+        return jsonOut_({
+          status: 'success',
+          token: issueAdminTokenGas_(),
+          adminAuthStatus: { configured: true, source: 'gas' },
+          message: 'PIN GPK / SU Koku berjaya dikemas kini.'
+        });
+      }
+    } finally {
+      authLock.releaseLock();
+    }
+  }
+
+  if (ADMIN_ONLY_GAS_ACTIONS_[action] && getAdminAuthStatusGas_().configured && !isValidAdminTokenGas_(adminToken)) {
+    return jsonOut_({
+      status: 'error',
+      code: 'ADMIN_AUTH_REQUIRED',
+      message: 'Akses ditolak. Sila buka Mod GPK / SU Koku menggunakan PIN untuk melakukan tindakan ini.'
+    });
+  }
 
   // Muat naik fail ke Google Drive SEBELUM mengunci Google Sheets supaya guru lain tidak terhalang
   var preUploadedImgs = null;

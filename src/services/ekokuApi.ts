@@ -63,7 +63,7 @@ async function parseErrorMessage(res: Response, fallback: string): Promise<strin
   return fallback;
 }
 
-export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus | null> {
+async function fetchServerAdminAuthStatus(): Promise<AdminAuthStatus | null> {
   try {
     const res = await fetch('/api/admin/status', {
       method: 'GET',
@@ -83,6 +83,32 @@ export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus | null> {
   }
 }
 
+function isUnknownGasActionError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return /tidak dikenali|unknown action|not supported/i.test(msg);
+}
+
+export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus | null> {
+  const serverStatus = await fetchServerAdminAuthStatus();
+  if (serverStatus?.source === 'env') {
+    return serverStatus;
+  }
+  const mode = getBackendMode();
+  const gasUrl = getSavedGasUrl();
+  if (mode === 'gas' && gasUrl) {
+    try {
+      const res = await fetchGasPostOnce<{ adminAuthStatus?: AdminAuthStatus }>(gasUrl, {
+        action: 'ADMIN_STATUS',
+        data: {},
+      });
+      if (res.adminAuthStatus) return res.adminAuthStatus;
+    } catch {
+      // Old Code.gs without ADMIN_STATUS -> fall back to serverStatus below
+    }
+  }
+  return serverStatus;
+}
+
 async function parseAdminAuthJson(
   res: Response,
   fallbackMessage: string
@@ -98,7 +124,7 @@ async function parseAdminAuthJson(
       throw new Error(await parseErrorMessage(res, fallbackMessage));
     }
     throw new Error(
-      'Pelayan pada pautan ini belum menyokong tetapan PIN (mungkin pautan lama/statik atau belum diterbitkan semula). Sila buka pautan pratonton terkini atau terbitkan semula aplikasi.'
+      'Pelayan pada pautan ini belum menyokong tetapan PIN (mungkin pautan statik atau skrip Code.gs belum dikemas kini). Sila kemas kini Code.gs terkini di Tetapan & GAS atau buka pautan pelayan terkini.'
     );
   }
   if (!res.ok) {
@@ -126,6 +152,41 @@ export async function setupAdminPin(pin: string): Promise<{
   adminAuthStatus: AdminAuthStatus;
   message?: string;
 }> {
+  const serverStatus = await fetchServerAdminAuthStatus();
+  const mode = getBackendMode();
+  const gasUrl = getSavedGasUrl();
+  if (serverStatus?.source !== 'env' && mode === 'gas' && gasUrl) {
+    try {
+      const gasRes = await fetchGasPostOnce<{
+        token?: string;
+        adminAuthStatus?: AdminAuthStatus;
+        message?: string;
+      }>(gasUrl, {
+        action: 'ADMIN_SETUP',
+        data: { pin },
+      });
+      if (!gasRes.token || !gasRes.adminAuthStatus) {
+        throw new Error(gasRes.message || 'Gagal menetapkan PIN pada Google Apps Script.');
+      }
+      setAdminSessionToken(gasRes.token);
+      return {
+        token: gasRes.token,
+        adminAuthStatus: gasRes.adminAuthStatus,
+        message: gasRes.message,
+      };
+    } catch (err) {
+      if (!isUnknownGasActionError(err)) {
+        throw err;
+      }
+      // If Code.gs is still old, try Express server when available
+      if (!serverStatus) {
+        throw new Error(
+          'Skrip Google Apps Script (Code.gs) anda masih versi lama. Sila salin Kod Apps Script terkini di Tetapan & GAS, tampal ke Code.gs, kemudian buat Deploy > Manage deployments > New version.'
+        );
+      }
+    }
+  }
+
   let res: Response;
   try {
     res = await fetch('/api/admin/setup', {
@@ -148,6 +209,40 @@ export async function loginAdminPin(pin: string): Promise<{
   adminAuthStatus: AdminAuthStatus;
   message?: string;
 }> {
+  const serverStatus = await fetchServerAdminAuthStatus();
+  const mode = getBackendMode();
+  const gasUrl = getSavedGasUrl();
+  if (serverStatus?.source !== 'env' && mode === 'gas' && gasUrl) {
+    try {
+      const gasRes = await fetchGasPostOnce<{
+        token?: string;
+        adminAuthStatus?: AdminAuthStatus;
+        message?: string;
+      }>(gasUrl, {
+        action: 'ADMIN_LOGIN',
+        data: { pin },
+      });
+      if (!gasRes.token || !gasRes.adminAuthStatus) {
+        throw new Error(gasRes.message || 'PIN tidak sah.');
+      }
+      setAdminSessionToken(gasRes.token);
+      return {
+        token: gasRes.token,
+        adminAuthStatus: gasRes.adminAuthStatus,
+        message: gasRes.message,
+      };
+    } catch (err) {
+      if (!isUnknownGasActionError(err)) {
+        throw err;
+      }
+      if (!serverStatus) {
+        throw new Error(
+          'Skrip Google Apps Script (Code.gs) anda masih versi lama. Sila kemas kini Code.gs dan buat New version.'
+        );
+      }
+    }
+  }
+
   let res: Response;
   try {
     res = await fetch('/api/admin/login', {
@@ -169,6 +264,15 @@ export async function logoutAdminPin(): Promise<void> {
   const currentToken = adminSessionToken;
   setAdminSessionToken(null);
   if (!currentToken) return;
+  const mode = getBackendMode();
+  const gasUrl = getSavedGasUrl();
+  if (mode === 'gas' && gasUrl) {
+    void fetchGasPostOnce(gasUrl, {
+      action: 'ADMIN_LOGOUT',
+      adminToken: currentToken,
+      data: {},
+    }).catch(() => undefined);
+  }
   try {
     await fetch('/api/admin/logout', {
       method: 'POST',
@@ -187,6 +291,41 @@ export async function changeAdminPin(
   adminAuthStatus: AdminAuthStatus;
   message?: string;
 }> {
+  const serverStatus = await fetchServerAdminAuthStatus();
+  const mode = getBackendMode();
+  const gasUrl = getSavedGasUrl();
+  if (serverStatus?.source !== 'env' && mode === 'gas' && gasUrl) {
+    try {
+      const gasRes = await fetchGasPostOnce<{
+        token?: string;
+        adminAuthStatus?: AdminAuthStatus;
+        message?: string;
+      }>(gasUrl, {
+        action: 'ADMIN_CHANGE_PIN',
+        adminToken: adminSessionToken || '',
+        data: { currentPin, newPin },
+      });
+      if (!gasRes.token || !gasRes.adminAuthStatus) {
+        throw new Error(gasRes.message || 'Gagal menukar PIN.');
+      }
+      setAdminSessionToken(gasRes.token);
+      return {
+        token: gasRes.token,
+        adminAuthStatus: gasRes.adminAuthStatus,
+        message: gasRes.message,
+      };
+    } catch (err) {
+      if (!isUnknownGasActionError(err)) {
+        throw err;
+      }
+      if (!serverStatus) {
+        throw new Error(
+          'Skrip Google Apps Script (Code.gs) anda masih versi lama. Sila kemas kini Code.gs dan buat New version.'
+        );
+      }
+    }
+  }
+
   let res: Response;
   try {
     res = await fetch('/api/admin/change-pin', {
@@ -507,31 +646,39 @@ async function fetchGasGet(gasUrl: string): Promise<EkokuDataset> {
 async function fetchGasPostOnce<T = Record<string, unknown>>(
   gasUrl: string,
   payload: unknown
-): Promise<{ status: string; message?: string } & T> {
+): Promise<{ status: string; message?: string; code?: string } & T> {
+  const finalPayload =
+    adminSessionToken && payload && typeof payload === 'object' && !('adminToken' in payload)
+      ? { ...(payload as Record<string, unknown>), adminToken: adminSessionToken }
+      : payload;
+  let proxyGasError: Error | null = null;
+  let proxyBusyError: Error | null = null;
   try {
     const proxyRes = await fetch('/api/gas-proxy', {
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: gasUrl, payload }),
+      body: JSON.stringify({ url: gasUrl, payload: finalPayload }),
     });
     if (proxyRes.ok) {
       const contentType = proxyRes.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
         const json = await proxyRes.json();
         if (json.status === 'error') {
-          throw new Error(json.message || 'Tindakan GAS gagal');
+          if (json.code === 'ADMIN_AUTH_REQUIRED') notifyAdminAuthExpired();
+          proxyGasError = new Error(json.message || 'Tindakan GAS gagal');
+        } else {
+          return json;
         }
-        return json;
       }
     } else if (proxyRes.status >= 500) {
-      throw new Error(`Pelayan proksi GAS sibuk (${proxyRes.status})`);
+      proxyBusyError = new Error(`Pelayan proksi GAS sibuk (${proxyRes.status})`);
     }
-  } catch (err) {
-    if (err instanceof Error && err.message !== 'Failed to fetch') {
-      if (!err.message.includes('JSON')) throw err;
-    }
+  } catch {
+    // Fall back to direct GAS request (e.g. static hosting without /api/gas-proxy)
   }
+  if (proxyGasError) throw proxyGasError;
+  if (proxyBusyError) throw proxyBusyError;
 
   let directRes: Response;
   try {
@@ -539,7 +686,7 @@ async function fetchGasPostOnce<T = Record<string, unknown>>(
       method: 'POST',
       cache: 'no-store',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(finalPayload),
       redirect: 'follow',
     });
   } catch {
@@ -553,18 +700,17 @@ async function fetchGasPostOnce<T = Record<string, unknown>>(
   }
 
   const rawText = await directRes.text();
+  let directJson: { status?: string; message?: string; code?: string } & T;
   try {
-    const directJson = JSON.parse(rawText);
-    if (directJson.status === 'error') {
-      throw new Error(directJson.message || 'Tindakan GAS gagal');
-    }
-    return directJson;
-  } catch (err) {
-    if (err instanceof Error && err.message.startsWith('Tindakan GAS')) {
-      throw err;
-    }
+    directJson = JSON.parse(rawText);
+  } catch {
     throw new Error('Respons daripada GAS bukan JSON yang sah. Sila deploy semula Web App.');
   }
+  if (directJson.status === 'error') {
+    if (directJson.code === 'ADMIN_AUTH_REQUIRED') notifyAdminAuthExpired();
+    throw new Error(directJson.message || 'Tindakan GAS gagal');
+  }
+  return directJson as { status: string; message?: string; code?: string } & T;
 }
 
 async function fetchGasPost<T = Record<string, unknown>>(

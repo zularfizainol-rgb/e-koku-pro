@@ -102,11 +102,17 @@ export default function App() {
       }
       const result = await fetchEkokuData();
       setData(result);
-      const nextAuthStatus =
-        result.adminAuthStatus || (await fetchAdminAuthStatus()) || {
-          configured: false,
-          source: 'none' as const,
-        };
+      const existingAuthStatus = result.adminAuthStatus;
+      const nextAuthStatus: AdminAuthStatus =
+        existingAuthStatus &&
+        existingAuthStatus.source !== 'none' &&
+        existingAuthStatus.source !== 'gas'
+          ? existingAuthStatus
+          : (await fetchAdminAuthStatus()) ||
+            existingAuthStatus || {
+              configured: false,
+              source: 'none',
+            };
       setAdminAuthStatus(nextAuthStatus);
       if (nextAuthStatus.configured && !getAdminSessionToken()) {
         setRole('Guru Penasihat');
