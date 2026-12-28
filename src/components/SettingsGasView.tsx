@@ -20,12 +20,15 @@ import {
   ShieldCheck,
   KeyRound,
   Lock,
+  Eye,
+  EyeOff,
   X,
 } from 'lucide-react';
 import {
   BackendMode,
   changeAdminPin,
   DEFAULT_SCHOOL_PROFILE,
+  fetchAdminAuthStatus,
   getBackendMode,
   getLocalSchoolProfile,
   getSavedGasUrl,
@@ -115,6 +118,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
   const [currentPin, setCurrentPin] = useState('');
   const [newPin, setNewPin] = useState('');
   const [confirmNewPin, setConfirmNewPin] = useState('');
+  const [showPinFields, setShowPinFields] = useState(false);
   const [savingPin, setSavingPin] = useState(false);
   const [pinFeedback, setPinFeedback] = useState<{
     type: 'success' | 'error';
@@ -612,10 +616,15 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
       setNewPin('');
       setConfirmNewPin('');
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengemas kini PIN GPK / SU Koku.';
       setPinFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mengemas kini PIN GPK / SU Koku.',
+        text: msg,
       });
+      if (/telah pun ditetapkan/i.test(msg)) {
+        const latest = await fetchAdminAuthStatus();
+        if (latest) onAdminAuthChanged?.(latest);
+      }
     } finally {
       setSavingPin(false);
     }
@@ -687,7 +696,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
                   PIN / Kata Laluan Semasa
                 </label>
                 <input
-                  type="password"
+                  type={showPinFields ? 'text' : 'password'}
                   value={currentPin}
                   onChange={(e) => setCurrentPin(e.target.value)}
                   autoComplete="current-password"
@@ -701,7 +710,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
                 PIN / Kata Laluan Baharu
               </label>
               <input
-                type="password"
+                type={showPinFields ? 'text' : 'password'}
                 value={newPin}
                 onChange={(e) => setNewPin(e.target.value)}
                 autoComplete="new-password"
@@ -714,7 +723,7 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
                 Sahkan PIN Baharu
               </label>
               <input
-                type="password"
+                type={showPinFields ? 'text' : 'password'}
                 value={confirmNewPin}
                 onChange={(e) => setConfirmNewPin(e.target.value)}
                 autoComplete="new-password"
@@ -722,7 +731,15 @@ export const SettingsGasView: React.FC<SettingsGasViewProps> = ({
                 className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
               />
             </div>
-            <div className={adminAuthStatus?.configured ? 'md:col-span-3 flex justify-end pt-1' : 'flex justify-end md:justify-start'}>
+            <div className="md:col-span-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPinFields((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                {showPinFields ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                <span>{showPinFields ? 'Sembunyikan PIN' : 'Tunjukkan PIN'}</span>
+              </button>
               <button
                 type="submit"
                 disabled={savingPin}

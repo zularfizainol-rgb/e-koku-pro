@@ -83,25 +83,62 @@ export async function fetchAdminAuthStatus(): Promise<AdminAuthStatus | null> {
   }
 }
 
+async function parseAdminAuthJson(
+  res: Response,
+  fallbackMessage: string
+): Promise<{
+  status: string;
+  token: string;
+  adminAuthStatus: AdminAuthStatus;
+  message?: string;
+}> {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (res.status === 404 || res.status === 405 || !ct.includes('application/json')) {
+    if (!res.ok && ct.includes('application/json')) {
+      throw new Error(await parseErrorMessage(res, fallbackMessage));
+    }
+    throw new Error(
+      'Pelayan pada pautan ini belum menyokong tetapan PIN (mungkin pautan lama/statik atau belum diterbitkan semula). Sila buka pautan pratonton terkini atau terbitkan semula aplikasi.'
+    );
+  }
+  if (!res.ok) {
+    throw new Error(await parseErrorMessage(res, fallbackMessage));
+  }
+  const json = (await res.json()) as {
+    status: string;
+    token?: string;
+    adminAuthStatus?: AdminAuthStatus;
+    message?: string;
+  };
+  if (json.status === 'error' || !json.token || !json.adminAuthStatus) {
+    throw new Error(json.message || fallbackMessage);
+  }
+  return {
+    status: json.status,
+    token: json.token,
+    adminAuthStatus: json.adminAuthStatus,
+    message: json.message,
+  };
+}
+
 export async function setupAdminPin(pin: string): Promise<{
   token: string;
   adminAuthStatus: AdminAuthStatus;
   message?: string;
 }> {
-  const res = await fetch('/api/admin/setup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
-  });
-  if (!res.ok) {
-    throw new Error(await parseErrorMessage(res, `Gagal menetapkan PIN (${res.status})`));
+  let res: Response;
+  try {
+    res = await fetch('/api/admin/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+  } catch {
+    throw new Error(
+      'Gagal menghubungi pelayan untuk menetapkan PIN. Sila semak sambungan internet dan muat semula halaman.'
+    );
   }
-  const json = (await res.json()) as {
-    status: string;
-    token: string;
-    adminAuthStatus: AdminAuthStatus;
-    message?: string;
-  };
+  const json = await parseAdminAuthJson(res, `Gagal menetapkan PIN (${res.status})`);
   setAdminSessionToken(json.token);
   return json;
 }
@@ -111,20 +148,19 @@ export async function loginAdminPin(pin: string): Promise<{
   adminAuthStatus: AdminAuthStatus;
   message?: string;
 }> {
-  const res = await fetch('/api/admin/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
-  });
-  if (!res.ok) {
-    throw new Error(await parseErrorMessage(res, `PIN tidak sah (${res.status})`));
+  let res: Response;
+  try {
+    res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+  } catch {
+    throw new Error(
+      'Gagal menghubungi pelayan untuk pengesahan PIN. Sila semak sambungan internet dan cuba semula.'
+    );
   }
-  const json = (await res.json()) as {
-    status: string;
-    token: string;
-    adminAuthStatus: AdminAuthStatus;
-    message?: string;
-  };
+  const json = await parseAdminAuthJson(res, `PIN tidak sah (${res.status})`);
   setAdminSessionToken(json.token);
   return json;
 }
@@ -151,20 +187,19 @@ export async function changeAdminPin(
   adminAuthStatus: AdminAuthStatus;
   message?: string;
 }> {
-  const res = await fetch('/api/admin/change-pin', {
-    method: 'POST',
-    headers: jsonHeadersWithAuth(),
-    body: JSON.stringify({ currentPin, newPin }),
-  });
-  if (!res.ok) {
-    throw new Error(await parseErrorMessage(res, `Gagal menukar PIN (${res.status})`));
+  let res: Response;
+  try {
+    res = await fetch('/api/admin/change-pin', {
+      method: 'POST',
+      headers: { ...jsonHeadersWithAuth(), Accept: 'application/json' },
+      body: JSON.stringify({ currentPin, newPin }),
+    });
+  } catch {
+    throw new Error(
+      'Gagal menghubungi pelayan untuk menukar PIN. Sila semak sambungan internet dan cuba semula.'
+    );
   }
-  const json = (await res.json()) as {
-    status: string;
-    token: string;
-    adminAuthStatus: AdminAuthStatus;
-    message?: string;
-  };
+  const json = await parseAdminAuthJson(res, `Gagal menukar PIN (${res.status})`);
   setAdminSessionToken(json.token);
   return json;
 }

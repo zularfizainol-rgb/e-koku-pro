@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
-import { loginAdminPin, setupAdminPin } from '../services/ekokuApi';
+import { AlertCircle, Eye, EyeOff, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
+import { fetchAdminAuthStatus, loginAdminPin, setupAdminPin } from '../services/ekokuApi';
 import { AdminAuthStatus } from '../types/ekoku';
 
 interface AdminPinModalProps {
@@ -18,6 +18,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
 }) => {
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [showPin, setShowPin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -25,6 +26,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
     if (open) {
       setPin('');
       setConfirmPin('');
+      setShowPin(false);
       setError('');
       setSubmitting(false);
     }
@@ -43,7 +45,7 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
       return;
     }
     if (isSetup && trimmed !== confirmPin.trim()) {
-      setError('Sahkan PIN / kata laluan tidak sepadan.');
+      setError('Sahkan PIN / kata laluan tidak sepadan. Semak menggunakan ikon mata.');
       return;
     }
 
@@ -54,13 +56,16 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
         : await loginAdminPin(trimmed);
       onSuccess(res.adminAuthStatus);
     } catch (err) {
-      setError(
+      const msg =
         err instanceof Error
           ? err.message
           : isSetup
             ? 'Gagal menetapkan PIN GPK / SU Koku.'
-            : 'PIN / kata laluan tidak sah.'
-      );
+            : 'PIN / kata laluan tidak sah.';
+      setError(msg);
+      if (isSetup && /telah pun ditetapkan/i.test(msg)) {
+        void fetchAdminAuthStatus();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -134,14 +139,22 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
               <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 id="gpk-pin-input"
-                type="password"
+                type={showPin ? 'text' : 'password'}
                 value={pin}
                 onChange={(e) => setPin(e.target.value)}
                 autoFocus
                 autoComplete={isSetup ? 'new-password' : 'current-password'}
                 placeholder="Minimum 4 aksara"
-                className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+                className="w-full pl-9 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
               />
+              <button
+                type="button"
+                onClick={() => setShowPin((prev) => !prev)}
+                aria-label={showPin ? 'Sembunyikan PIN' : 'Tunjukkan PIN'}
+                className="p-1.5 text-slate-400 hover:text-slate-700 absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+              >
+                {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
@@ -157,14 +170,17 @@ export const AdminPinModal: React.FC<AdminPinModalProps> = ({
                 <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   id="gpk-pin-confirm"
-                  type="password"
+                  type={showPin ? 'text' : 'password'}
                   value={confirmPin}
                   onChange={(e) => setConfirmPin(e.target.value)}
                   autoComplete="new-password"
                   placeholder="Taip semula PIN / kata laluan"
-                  className="w-full pl-9 pr-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+                  className="w-full pl-9 pr-10 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
                 />
               </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Contoh: 4–6 digit nombor atau kata laluan pilihan anda (tiada ruang kosong di depan/belakang).
+              </p>
             </div>
           )}
 
