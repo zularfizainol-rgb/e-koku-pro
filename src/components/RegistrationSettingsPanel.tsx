@@ -505,7 +505,7 @@ export const RegistrationSettingsPanel: React.FC<RegistrationSettingsPanelProps>
                 Benarkan ibu bapa pilih Rumah Sukan
               </span>
               <span className="text-slate-500">
-                Lalai ditutup supaya Rumah Sukan kekal ditetapkan oleh pihak sekolah.
+                Lalai dibuka bersama 3 kategori lain. Nyahtanda jika Rumah Sukan mahu ditetapkan oleh pihak sekolah sahaja.
               </span>
             </div>
           </label>

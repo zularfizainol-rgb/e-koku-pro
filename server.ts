@@ -450,7 +450,7 @@ async function startServer() {
           isOpen: false,
           allowedStreams: ['Tahun 4'],
           lockAfterSubmit: true,
-          allowRumahSukanEdit: false,
+          allowRumahSukanEdit: true,
           note: '',
           unitRules: {},
         },
@@ -1130,7 +1130,7 @@ async function startServer() {
           isOpen: false,
           allowedStreams: ['Tahun 4'],
           lockAfterSubmit: true,
-          allowRumahSukanEdit: false,
+          allowRumahSukanEdit: true,
           note: '',
           unitRules: {},
         };
@@ -1184,11 +1184,14 @@ async function startServer() {
             existingNonPendingCats.add(r.kategori);
           }
         }
+        const hasRequiredRumah =
+          !settings.allowRumahSukanEdit || existingNonPendingCats.has('Rumah Sukan');
         if (
           settings.lockAfterSubmit &&
           existingNonPendingCats.has('Unit Beruniform') &&
           existingNonPendingCats.has('Kelab & Persatuan') &&
-          existingNonPendingCats.has('Sukan & Permainan')
+          existingNonPendingCats.has('Sukan & Permainan') &&
+          hasRequiredRumah
         ) {
           res.status(409).json({
             status: 'error',

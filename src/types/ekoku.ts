@@ -145,7 +145,7 @@ export const DEFAULT_REGISTRATION_SETTINGS: RegistrationSettings = {
   isOpen: false,
   allowedStreams: ['Tahun 4'],
   lockAfterSubmit: true,
-  allowRumahSukanEdit: false,
+  allowRumahSukanEdit: true,
   note: '',
   unitRules: {},
 };

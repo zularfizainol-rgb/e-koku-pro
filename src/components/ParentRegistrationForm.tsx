@@ -542,7 +542,8 @@ export const ParentRegistrationForm: React.FC<ParentRegistrationFormProps> = ({
     settings.lockAfterSubmit &&
     Boolean(student?.currentUnits['Unit Beruniform']) &&
     Boolean(student?.currentUnits['Kelab & Persatuan']) &&
-    Boolean(student?.currentUnits['Sukan & Permainan']);
+    Boolean(student?.currentUnits['Sukan & Permainan']) &&
+    (!settings.allowRumahSukanEdit || Boolean(student?.currentUnits['Rumah Sukan']));
 
   const renderSelectField = (
     cat: KategoriUnit,

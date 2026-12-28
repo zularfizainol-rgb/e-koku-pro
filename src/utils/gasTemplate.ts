@@ -738,7 +738,7 @@ function doGet() {
       isOpen: false,
       allowedStreams: ['Tahun 4'],
       lockAfterSubmit: true,
-      allowRumahSukanEdit: false,
+      allowRumahSukanEdit: true,
       note: '',
       unitRules: {}
     };
@@ -1706,7 +1706,7 @@ function doPost(e) {
         isOpen: false,
         allowedStreams: ['Tahun 4'],
         lockAfterSubmit: true,
-        allowRumahSukanEdit: false,
+        allowRumahSukanEdit: true,
         note: '',
         unitRules: {}
       };
@@ -1760,11 +1760,13 @@ function doPost(e) {
         existingByUk[srUk] = studentRows[sri];
         if (studentRows[sri].kategori) existingCats[studentRows[sri].kategori] = true;
       }
+      var hasReqRumah = !pRegSettings.allowRumahSukanEdit || Boolean(existingCats['Rumah Sukan']);
       if (
         pRegSettings.lockAfterSubmit !== false &&
         existingCats['Unit Beruniform'] &&
         existingCats['Kelab & Persatuan'] &&
-        existingCats['Sukan & Permainan']
+        existingCats['Sukan & Permainan'] &&
+        hasReqRumah
       ) {
         return jsonOut_({ status: 'error', message: 'Pendaftaran anak anda telah dikunci selepas dihantar. Sila hubungi guru jika perlu perubahan.' });
       }

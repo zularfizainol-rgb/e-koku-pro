@@ -256,7 +256,7 @@ export function getStaticDataset(): EkokuDataset {
       isOpen: false,
       allowedStreams: ['Tahun 4'],
       lockAfterSubmit: true,
-      allowRumahSukanEdit: false,
+      allowRumahSukanEdit: true,
       note: '',
       unitRules: {},
     },
@@ -747,7 +747,7 @@ export function applyStaticAction<T = Record<string, unknown>>(
       isOpen: false,
       allowedStreams: ['Tahun 4'],
       lockAfterSubmit: true,
-      allowRumahSukanEdit: false,
+      allowRumahSukanEdit: true,
       note: '',
       unitRules: {},
     };
@@ -791,11 +791,14 @@ export function applyStaticAction<T = Record<string, unknown>>(
       existingByUnitKey.set(uk, r);
       if (r.kategori) existingCats.add(r.kategori);
     }
+    const hasRequiredRumah =
+      !settings.allowRumahSukanEdit || existingCats.has('Rumah Sukan');
     if (
       settings.lockAfterSubmit &&
       existingCats.has('Unit Beruniform') &&
       existingCats.has('Kelab & Persatuan') &&
-      existingCats.has('Sukan & Permainan')
+      existingCats.has('Sukan & Permainan') &&
+      hasRequiredRumah
     ) {
       return {
         status: 'error',
