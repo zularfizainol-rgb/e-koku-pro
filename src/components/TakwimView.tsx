@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   CalendarPlus,
   CheckCircle2,
   ExternalLink,
@@ -8,17 +9,23 @@ import {
   Pencil,
   Search,
   Trash2,
+  Trophy,
 } from 'lucide-react';
 import {
+  SchoolProfile,
   TakwimItem,
+  TakwimSukanItem,
   TAKWIM_CATEGORIES,
   TAKWIM_STATUS_OPTIONS,
   LaporanOPR,
 } from '../types/ekoku';
 import { postEkokuAction } from '../services/ekokuApi';
+import { TakwimSukanSection } from './TakwimSukanSection';
 
 interface TakwimViewProps {
   takwim: TakwimItem[];
+  takwimSukan?: TakwimSukanItem[];
+  schoolProfile?: SchoolProfile;
   reports: LaporanOPR[];
   onRefresh: () => Promise<void>;
   onOpenReportById: (id: number) => void;
@@ -26,10 +33,13 @@ interface TakwimViewProps {
 
 export const TakwimView: React.FC<TakwimViewProps> = ({
   takwim,
+  takwimSukan,
+  schoolProfile,
   reports,
   onRefresh,
   onOpenReportById,
 }) => {
+  const [activeSection, setActiveSection] = useState<'sekolah' | 'sukan'>('sekolah');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<string>('Semua');
   const [showModal, setShowModal] = useState(false);
@@ -184,24 +194,65 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">
-            Takwim Kokurikulum Sekolah
+            Takwim Kokurikulum
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Jadual perjumpaan mingguan, perhimpunan bulanan, karnival sukan, perkhemahan dan pautan laporan OPR.
+            {activeSection === 'sekolah'
+              ? 'Jadual perjumpaan mingguan, perhimpunan bulanan, karnival sukan, perkhemahan dan pautan laporan OPR.'
+              : 'Rujukan rasmi jadual kejohanan MSSD, MSSWPKL dan Program Pembangunan Sukan mengikut tahun.'}
           </p>
         </div>
+        {activeSection === 'sekolah' && (
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <CalendarPlus className="w-4 h-4" />
+            <span>Tambah Aktiviti Takwim</span>
+          </button>
+        )}
+      </div>
+
+      {/* Sub-tab Switcher */}
+      <div className="inline-flex flex-wrap items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl no-print">
         <button
           type="button"
-          onClick={openAddModal}
-          className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F3D5E] rounded-lg hover:bg-[#0B2E47] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          onClick={() => setActiveSection('sekolah')}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+            activeSection === 'sekolah'
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
         >
-          <CalendarPlus className="w-4 h-4" />
-          <span>Tambah Aktiviti Takwim</span>
+          <CalendarDays className="w-4 h-4" />
+          <span>Takwim Kokurikulum Sekolah</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveSection('sukan')}
+          className={`inline-flex items-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
+            activeSection === 'sukan'
+              ? 'bg-white text-[#0F3D5E] shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Trophy className="w-4 h-4" />
+          <span>Takwim Kejohanan Majlis Sukan</span>
         </button>
       </div>
+
+      {activeSection === 'sukan' ? (
+        <TakwimSukanSection
+          takwimSukan={takwimSukan}
+          schoolProfile={schoolProfile}
+          onRefresh={onRefresh}
+        />
+      ) : (
+        <>
 
       {statusFeedback && (
         <div
@@ -553,6 +604,8 @@ export const TakwimView: React.FC<TakwimViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

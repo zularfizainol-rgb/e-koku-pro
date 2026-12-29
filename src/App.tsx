@@ -692,6 +692,8 @@ export default function App() {
               {activeTab === 'takwim' && (
                 <TakwimView
                   takwim={data.takwim}
+                  takwimSukan={data.takwimSukan}
+                  schoolProfile={data.schoolProfile}
                   reports={data.reports}
                   onRefresh={scheduleBackgroundRefresh}
                   onOpenReportById={handleOpenReportById}

@@ -22,7 +22,8 @@ var DB_CONFIG = {
     Ahli_Jawatan: ['studentId', 'noIc', 'name', 'tahun', 'kelas', 'unit', 'jawatan', 'skorJawatan', 'jantina', 'kategori'],
     Rekod_Kehadiran: ['unit', 'week', 'date', 'totalAhli', 'totalHadir', 'absentIds', 'absentNames'],
     Profil_Sekolah: ['schoolName', 'schoolCode', 'headmasterName', 'schoolLogo', 'ts25Logo'],
-    Borang_Koku: ['id', 'code', 'title', 'category', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt']
+    Borang_Koku: ['id', 'code', 'title', 'category', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt'],
+    Takwim_Sukan: ['id', 'year', 'title', 'referenceNo', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt']
   }
 };
 
@@ -779,6 +780,20 @@ function doGet() {
       };
     }).filter(function (b) { return Boolean(b.id && b.title && b.fileUrl); });
 
+    var takwimSukanRows = readSheetRows_(ss, 'Takwim_Sukan').map(function (t) {
+      return {
+        id: String(t.id || ''),
+        year: Number(t.year || 0),
+        title: String(t.title || ''),
+        referenceNo: t.referenceNo ? String(t.referenceNo) : undefined,
+        description: t.description ? String(t.description) : undefined,
+        fileUrl: String(t.fileUrl || ''),
+        fileName: String(t.fileName || 'Takwim_Sukan'),
+        fileType: String(t.fileType || 'image') === 'pdf' ? 'pdf' : 'image',
+        updatedAt: String(t.updatedAt || '')
+      };
+    }).filter(function (t) { return Boolean(t.id && t.title && t.fileUrl && t.year >= 2020); });
+
     return jsonOut_({
       status: 'success',
       adminAuthStatus: getAdminAuthStatusGas_(),
@@ -787,6 +802,7 @@ function doGet() {
       units: units,
       reports: rawReports,
       takwim: takwim,
+      takwimSukan: takwimSukanRows,
       silibus: silibus,
       carta: carta,
       ahli: ahli,
@@ -978,6 +994,7 @@ function doPost(e) {
   var preUploadedCartaUrl = '';
   var preUploadedPdfUrl = '';
   var preUploadedBorangUrl = '';
+  var preUploadedTakwimSukanUrl = '';
   var preUploadedSLogo = '';
   var preUploadedTLogo = '';
 
@@ -999,6 +1016,12 @@ function doPost(e) {
       return jsonOut_({ status: 'error', message: 'Format fail borang tidak disokong. Gunakan PDF, PNG, JPG atau WebP sahaja.' });
     }
     preUploadedBorangUrl = saveBase64ToDrive_(data.fileData, 'Borang_' + (data.code || data.title || 'dokumen'));
+  } else if (action === 'SAVE_TAKWIM_SUKAN' && data.fileData && String(data.fileData).indexOf('data:') === 0) {
+    var tsMatch = String(data.fileData).match(/^data:(application\\/pdf|image\\/png|image\\/jpeg|image\\/jpg|image\\/webp);base64,/i);
+    if (!tsMatch) {
+      return jsonOut_({ status: 'error', message: 'Format fail takwim tidak disokong. Gunakan imej (PNG, JPG, WebP) atau PDF sahaja.' });
+    }
+    preUploadedTakwimSukanUrl = saveBase64ToDrive_(data.fileData, 'TakwimSukan_' + (data.year || '') + '_' + (data.fileName || 'jadual'));
   } else if (action === 'SAVE_SCHOOL_PROFILE') {
     var rawPreS = String(data.schoolLogo || '').trim();
     var rawPreT = String(data.ts25Logo || '').trim();
@@ -2123,6 +2146,68 @@ function doPost(e) {
         }
       }
       return jsonOut_({ status: 'success', message: 'Borang berjaya dipadam.' });
+    }
+
+    if (action === 'SAVE_TAKWIM_SUKAN') {
+      var tsSheet = getSheetOrCreate_(ss, 'Takwim_Sukan');
+      var tsHeaders = getSheetHeaders_(tsSheet, DB_CONFIG.SHEETS.Takwim_Sukan);
+      var tsYear = Math.floor(Number(data.year || 0));
+      var tsTitle = String(data.title || '').trim();
+      var tsUrl = preUploadedTakwimSukanUrl || String(data.fileUrl || '').trim();
+      if (isNaN(tsYear) || tsYear < 2020 || tsYear > 2100) {
+        return jsonOut_({ status: 'error', message: 'Tahun tidak sah. Sila masukkan tahun antara 2020 hingga 2100.' });
+      }
+      if (!tsTitle || !tsUrl) {
+        return jsonOut_({ status: 'error', message: 'Tajuk dan fail/pautan takwim majlis sukan diperlukan.' });
+      }
+      if (!preUploadedTakwimSukanUrl && tsUrl.indexOf('https://') !== 0 && tsUrl.indexOf('http://') !== 0 && tsUrl.indexOf('/assets/') !== 0) {
+        return jsonOut_({ status: 'error', message: 'Pautan takwim mestilah bermula dengan https:// atau http://.' });
+      }
+      var tsId = String(data.id || ('takwim-sukan-' + tsYear + '-' + Date.now()));
+      var tsTypeHint = String(data.fileType || '').toLowerCase();
+      var tsFileType = tsTypeHint === 'pdf' || /\\.pdf(\\?|$)/i.test(String(data.fileName || tsUrl)) ? 'pdf' : 'image';
+      var tsItem = {
+        id: tsId,
+        year: tsYear,
+        title: tsTitle,
+        referenceNo: String(data.referenceNo || '').trim(),
+        description: String(data.description || '').trim(),
+        fileUrl: tsUrl,
+        fileName: String(data.fileName || ('Takwim_Majlis_Sukan_' + tsYear)).trim(),
+        fileType: tsFileType,
+        updatedAt: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy')
+      };
+      var existingTsRows = readSheetRows_(ss, 'Takwim_Sukan').filter(function (row) {
+        return String(row.id || '') !== tsId && Number(row.year || 0) !== tsYear;
+      });
+      existingTsRows.unshift(tsItem);
+      existingTsRows.sort(function (a, b) { return Number(b.year || 0) - Number(a.year || 0); });
+      if (tsSheet.getLastRow() > 1) {
+        tsSheet.getRange(2, 1, tsSheet.getLastRow() - 1, Math.max(tsHeaders.length, tsSheet.getLastColumn())).clearContent();
+      }
+      var tsMatrix = existingTsRows.map(function (obj) { return writeRowByHeaders_(tsHeaders, obj); });
+      tsSheet.getRange(2, 1, tsMatrix.length, tsHeaders.length).setValues(tsMatrix);
+      return jsonOut_({ status: 'success', takwimSukanItem: tsItem, message: 'Takwim Kejohanan Majlis Sukan Tahun ' + tsYear + ' berjaya disimpan ke Google Sheets & Drive!' });
+    }
+
+    if (action === 'DELETE_TAKWIM_SUKAN') {
+      var delTsId = String(data.id || '').trim();
+      if (!delTsId || delTsId === 'default-takwim-sukan-2027') {
+        return jsonOut_({ status: 'error', message: 'Takwim rasmi terbina dalam tidak boleh dipadam.' });
+      }
+      var delTsSheet = ss.getSheetByName('Takwim_Sukan');
+      if (delTsSheet && delTsSheet.getLastRow() > 1) {
+        var delTsHeaders = getSheetHeaders_(delTsSheet, DB_CONFIG.SHEETS.Takwim_Sukan);
+        var keptTsRows = readSheetRows_(ss, 'Takwim_Sukan').filter(function (row) {
+          return String(row.id || '') !== delTsId;
+        });
+        delTsSheet.getRange(2, 1, delTsSheet.getLastRow() - 1, Math.max(delTsHeaders.length, delTsSheet.getLastColumn())).clearContent();
+        if (keptTsRows.length > 0) {
+          var keptTsMatrix = keptTsRows.map(function (obj) { return writeRowByHeaders_(delTsHeaders, obj); });
+          delTsSheet.getRange(2, 1, keptTsMatrix.length, delTsHeaders.length).setValues(keptTsMatrix);
+        }
+      }
+      return jsonOut_({ status: 'success', message: 'Takwim majlis sukan berjaya dipadam.' });
     }
 
     return jsonOut_({ status: 'error', message: 'Tindakan tidak dikenali: ' + action });

@@ -986,6 +986,8 @@ export async function postEkokuAction<T = Record<string, unknown>>(
     | 'SYNC_AND_CLEAN_DB'
     | 'ADD_BORANG'
     | 'DELETE_BORANG'
+    | 'SAVE_TAKWIM_SUKAN'
+    | 'DELETE_TAKWIM_SUKAN'
     | 'CLEAR_ALL_DATA',
   data: unknown
 ): Promise<{ status: string; message?: string } & T> {

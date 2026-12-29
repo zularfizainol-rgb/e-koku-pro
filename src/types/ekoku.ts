@@ -178,6 +178,19 @@ export interface BorangItem {
   updatedAt: string;
 }
 
+export interface TakwimSukanItem {
+  id: string;
+  year: number;
+  title: string;
+  referenceNo?: string;
+  description?: string;
+  fileUrl: string;
+  fileName: string;
+  fileType?: 'pdf' | 'image';
+  isDefault?: boolean;
+  updatedAt: string;
+}
+
 export interface EkokuDataset {
   status: 'success' | 'error';
   message?: string;
@@ -190,6 +203,7 @@ export interface EkokuDataset {
   units?: UnitCatalogItem[];
   reports: LaporanOPR[];
   takwim: TakwimItem[];
+  takwimSukan?: TakwimSukanItem[];
   silibus: SilibusRow[];
   carta: CartaRow[];
   ahli: AhliJawatan[];

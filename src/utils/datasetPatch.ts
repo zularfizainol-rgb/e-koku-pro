@@ -7,6 +7,7 @@ import {
   LaporanOPR,
   RekodKehadiran,
   SchoolProfile,
+  TakwimSukanItem,
   UnitCatalogItem,
 } from '../types/ekoku';
 import {
@@ -655,6 +656,41 @@ export function applyDatasetMutation(
     return {
       ...prev,
       borang: existing.filter((b) => b.id !== targetId),
+    };
+  }
+
+  if (action === 'SAVE_TAKWIM_SUKAN') {
+    const savedItem = response?.takwimSukanItem as TakwimSukanItem | undefined;
+    const id = String(savedItem?.id || data.id || `takwim-sukan-${Date.now()}`);
+    const yearNum = Math.floor(Number(savedItem?.year || data.year || new Date().getFullYear()));
+    const nextItem: TakwimSukanItem = {
+      id,
+      year: yearNum,
+      title: String(savedItem?.title || data.title || '').trim(),
+      referenceNo: String(savedItem?.referenceNo || data.referenceNo || '').trim() || undefined,
+      description: String(savedItem?.description || data.description || '').trim() || undefined,
+      fileUrl: String(savedItem?.fileUrl || data.fileUrl || data.fileData || '').trim(),
+      fileName: String(savedItem?.fileName || data.fileName || `Takwim_Sukan_${yearNum}`).trim(),
+      fileType: (savedItem?.fileType || data.fileType) === 'pdf' ? 'pdf' : 'image',
+      updatedAt: String(savedItem?.updatedAt || new Date().toLocaleDateString('ms-MY')),
+    };
+    const existing = Array.isArray(prev.takwimSukan) ? prev.takwimSukan : [];
+    const nextList = [
+      nextItem,
+      ...existing.filter((item) => item.id !== nextItem.id && item.year !== nextItem.year),
+    ].sort((a, b) => b.year - a.year);
+    return {
+      ...prev,
+      takwimSukan: nextList,
+    };
+  }
+
+  if (action === 'DELETE_TAKWIM_SUKAN') {
+    const targetId = String(data.id || '');
+    const existing = Array.isArray(prev.takwimSukan) ? prev.takwimSukan : [];
+    return {
+      ...prev,
+      takwimSukan: existing.filter((item) => item.id !== targetId),
     };
   }
 

@@ -11,9 +11,11 @@ import {
   SchoolProfile,
   SilibusRow,
   TakwimItem,
+  TakwimSukanItem,
   UnitCatalogItem,
 } from '../types/ekoku';
 import { DEFAULT_BORANG_IDS, detectBorangFileType, isSafeBorangUrl } from './defaultBorang';
+import { DEFAULT_TAKWIM_SUKAN_IDS } from './defaultTakwimSukan';
 
 const STORAGE_STATIC_DB_KEY = 'ekoku_pro_static_db_v2';
 const LEGACY_STATIC_DB_KEY = 'ekoku_pro_static_db_v1';
@@ -28,6 +30,7 @@ interface LocalDbState {
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
   borang?: BorangItem[];
+  takwimSukan?: TakwimSukanItem[];
   registrationSettings?: {
     isOpen: boolean;
     allowedStreams: string[];
@@ -126,6 +129,7 @@ function readStaticDb(): LocalDbState {
       const parsed = JSON.parse(raw) as LocalDbState;
       if (!Array.isArray(parsed.units)) parsed.units = [];
       if (!Array.isArray(parsed.borang)) parsed.borang = [];
+      if (!Array.isArray(parsed.takwimSukan)) parsed.takwimSukan = [];
       return parsed;
     }
   } catch {
@@ -257,6 +261,7 @@ export function getStaticDataset(): EkokuDataset {
     ahli: db.ahli,
     kehadiran: db.kehadiran,
     borang: db.borang || [],
+    takwimSukan: db.takwimSukan || [],
     registrationSettings: db.registrationSettings || {
       isOpen: false,
       allowedStreams: ['Tahun 4'],
@@ -1074,6 +1079,60 @@ export function applyStaticAction<T = Record<string, unknown>>(
     return {
       status: 'success',
       message: 'Borang berjaya dipadam.',
+    } as { status: string; message?: string } & T;
+  }
+
+  if (action === 'SAVE_TAKWIM_SUKAN') {
+    const yearNum = Math.floor(Number(data?.year));
+    const title = String(data?.title || '').trim();
+    const rawUrl = String(data?.fileData || data?.fileUrl || '').trim();
+    if (!Number.isFinite(yearNum) || yearNum < 2020 || yearNum > 2100) {
+      throw new Error('Tahun tidak sah. Sila masukkan tahun antara 2020 hingga 2100.');
+    }
+    if (!title) {
+      throw new Error('Tajuk takwim majlis sukan wajib diisi.');
+    }
+    if (!isSafeBorangUrl(rawUrl)) {
+      throw new Error('Fail atau pautan tidak sah. Sila gunakan imej (PNG/JPG/WebP), PDF, atau pautan HTTPS yang sah.');
+    }
+    const id = String(data?.id || `takwim-sukan-${yearNum}-${Date.now()}`);
+    const fileType = detectBorangFileType(rawUrl, String(data?.fileName || ''), data?.fileType);
+    const defaultExt = fileType === 'pdf' ? 'pdf' : 'png';
+    const fileName = String(data?.fileName || `Takwim_Majlis_Sukan_${yearNum}.${defaultExt}`).trim();
+    const updatedAt = new Date().toLocaleDateString('ms-MY');
+    const item: TakwimSukanItem = {
+      id,
+      year: yearNum,
+      title,
+      referenceNo: String(data?.referenceNo || '').trim() || undefined,
+      description: String(data?.description || '').trim() || undefined,
+      fileUrl: rawUrl,
+      fileName,
+      fileType,
+      updatedAt,
+    };
+    if (!Array.isArray(db.takwimSukan)) db.takwimSukan = [];
+    db.takwimSukan = [item, ...db.takwimSukan.filter((t) => t.id !== item.id && t.year !== item.year)].sort(
+      (a, b) => b.year - a.year
+    );
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      takwimSukanItem: item,
+      message: `Takwim Kejohanan Majlis Sukan Tahun ${yearNum} berjaya disimpan (mod pelayar).`,
+    } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'DELETE_TAKWIM_SUKAN') {
+    const targetId = String(data?.id || '').trim();
+    if (!targetId || DEFAULT_TAKWIM_SUKAN_IDS.has(targetId)) {
+      throw new Error('Takwim rasmi terbina dalam tidak boleh dipadam.');
+    }
+    db.takwimSukan = (db.takwimSukan || []).filter((t) => t.id !== targetId);
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      message: 'Takwim majlis sukan berjaya dipadam.',
     } as { status: string; message?: string } & T;
   }
 

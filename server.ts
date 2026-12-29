@@ -122,6 +122,17 @@ interface DatabaseState {
     fileType?: 'pdf' | 'image';
     updatedAt: string;
   }>;
+  takwimSukan?: Array<{
+    id: string;
+    year: number;
+    title: string;
+    referenceNo?: string;
+    description?: string;
+    fileUrl: string;
+    fileName: string;
+    fileType?: 'pdf' | 'image';
+    updatedAt: string;
+  }>;
 }
 
 function resolveJantinaServer(name: string, explicit?: string): 'L' | 'P' {
@@ -771,6 +782,7 @@ async function startServer() {
         ahli: db.ahli,
         kehadiran: db.kehadiran,
         borang: Array.isArray(db.borang) ? db.borang : [],
+        takwimSukan: Array.isArray(db.takwimSukan) ? db.takwimSukan : [],
         registrationSettings: db.registrationSettings || {
           isOpen: false,
           allowedStreams: ['Tahun 4'],
@@ -1951,6 +1963,194 @@ async function startServer() {
           }
         }
         res.json({ status: 'success', message: 'Borang berjaya dipadam.' });
+        return;
+      }
+
+      if (action === 'SAVE_TAKWIM_SUKAN') {
+        const yearNum = Math.floor(Number(data?.year));
+        const title = String(data?.title || '').trim().slice(0, 220);
+        const referenceNo = String(data?.referenceNo || '').trim().slice(0, 120);
+        const description = String(data?.description || '').trim().slice(0, 500);
+        const rawFileData = String(data?.fileData || '').trim();
+        const rawFileUrl = String(data?.fileUrl || '').trim();
+        const rawFileName = String(data?.fileName || '').trim().replace(/[\\/]/g, '_');
+
+        if (!Number.isFinite(yearNum) || yearNum < 2020 || yearNum > 2100) {
+          res.status(400).json({
+            status: 'error',
+            message: 'Tahun tidak sah. Sila masukkan tahun antara 2020 hingga 2100.',
+          });
+          return;
+        }
+        if (!title) {
+          res.status(400).json({
+            status: 'error',
+            message: 'Tajuk takwim kejohanan majlis sukan wajib diisi.',
+          });
+          return;
+        }
+
+        let fileUrl = '';
+        let fileType: 'pdf' | 'image' = 'image';
+
+        if (rawFileData) {
+          const match = rawFileData.match(
+            /^data:(application\/pdf|image\/png|image\/jpeg|image\/jpg|image\/webp);base64,([A-Za-z0-9+/=]+)$/i
+          );
+          if (!match) {
+            res.status(400).json({
+              status: 'error',
+              message:
+                'Format fail tidak disokong. Sila muat naik fail imej (PNG, JPG, WebP) atau PDF sahaja.',
+            });
+            return;
+          }
+          const mime = match[1].toLowerCase();
+          const buf = Buffer.from(match[2], 'base64');
+          if (buf.length > 18 * 1024 * 1024) {
+            res.status(400).json({
+              status: 'error',
+              message: 'Saiz fail terlalu besar (had maksimum 18MB).',
+            });
+            return;
+          }
+          const ext =
+            mime === 'application/pdf'
+              ? 'pdf'
+              : mime === 'image/png'
+                ? 'png'
+                : mime === 'image/webp'
+                  ? 'webp'
+                  : 'jpg';
+          fileType = mime === 'application/pdf' ? 'pdf' : 'image';
+          const baseSafe =
+            (rawFileName || `Takwim_Sukan_${yearNum}`)
+              .replace(/[^a-zA-Z0-9._-]/g, '_')
+              .replace(/\.(pdf|png|jpe?g|webp)$/i, '')
+              .slice(0, 60) || `takwim_sukan_${yearNum}`;
+          const storedName = `${Date.now()}_TakwimSukan_${yearNum}_${baseSafe}.${ext}`;
+          try {
+            ensureStorage();
+            fs.writeFileSync(path.join(UPLOADS_DIR, storedName), buf);
+          } catch (writeErr) {
+            const errCode = (writeErr as NodeJS.ErrnoException)?.code;
+            if (errCode === 'EROFS' || errCode === 'EACCES' || errCode === 'EPERM') {
+              switchToFallbackDataDir();
+              ensureStorage();
+              fs.writeFileSync(path.join(UPLOADS_DIR, storedName), buf);
+            } else {
+              throw writeErr;
+            }
+          }
+          fileUrl = `/uploads/${storedName}`;
+        } else if (rawFileUrl) {
+          let validHttp = false;
+          if (rawFileUrl.startsWith('/assets/') || rawFileUrl.startsWith('/uploads/')) {
+            validHttp = !rawFileUrl.includes('..');
+          } else {
+            try {
+              const parsed = new URL(rawFileUrl);
+              validHttp = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+            } catch {
+              validHttp = false;
+            }
+          }
+          if (!validHttp) {
+            res.status(400).json({
+              status: 'error',
+              message:
+                'Pautan takwim tidak sah. Sila masukkan URL yang bermula dengan https:// atau http://.',
+            });
+            return;
+          }
+          fileUrl = rawFileUrl;
+          fileType =
+            data?.fileType === 'pdf' || /\.pdf(\?|$)/i.test(rawFileUrl)
+              ? 'pdf'
+              : data?.fileType === 'image' || /\.(png|jpe?g|webp)(\?|$)/i.test(rawFileUrl)
+                ? 'image'
+                : 'pdf';
+        } else {
+          res.status(400).json({
+            status: 'error',
+            message: 'Sila muat naik fail takwim (imej/PDF) atau masukkan pautan dokumen.',
+          });
+          return;
+        }
+
+        const id = String(
+          data?.id || `takwim-sukan-${yearNum}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+        );
+        const fileName =
+          rawFileName ||
+          `Takwim_Majlis_Sukan_${yearNum}.${fileType === 'pdf' ? 'pdf' : 'png'}`;
+        const updatedAt = new Date().toLocaleDateString('ms-MY');
+        const takwimSukanItem = {
+          id,
+          year: yearNum,
+          title,
+          referenceNo: referenceNo || undefined,
+          description: description || undefined,
+          fileUrl,
+          fileName,
+          fileType,
+          updatedAt,
+        };
+        if (!Array.isArray(db.takwimSukan)) db.takwimSukan = [];
+        // Replace any previous custom upload for the same year cleanly & remove orphaned local upload
+        const replaced = db.takwimSukan.filter(
+          (item) => item.id === id || item.year === yearNum
+        );
+        db.takwimSukan = [
+          takwimSukanItem,
+          ...db.takwimSukan.filter((item) => item.id !== id && item.year !== yearNum),
+        ].sort((a, b) => b.year - a.year);
+        writeDb(db);
+        for (const oldItem of replaced) {
+          if (oldItem.fileUrl && oldItem.fileUrl.startsWith('/uploads/') && oldItem.fileUrl !== fileUrl) {
+            try {
+              const oldPath = path.join(UPLOADS_DIR, path.basename(oldItem.fileUrl));
+              if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
+            } catch {
+              // Ignore cleanup failure
+            }
+          }
+        }
+        res.json({
+          status: 'success',
+          takwimSukanItem,
+          message: `Takwim Kejohanan Majlis Sukan Tahun ${yearNum} berjaya dimuat naik.`,
+        });
+        return;
+      }
+
+      if (action === 'DELETE_TAKWIM_SUKAN') {
+        const targetId = String(data?.id || '').trim();
+        const builtInIds = new Set(['default-takwim-sukan-2027']);
+        if (!targetId || builtInIds.has(targetId)) {
+          res.status(400).json({
+            status: 'error',
+            message: 'Takwim rasmi terbina dalam tidak boleh dipadam.',
+          });
+          return;
+        }
+        const existingList = Array.isArray(db.takwimSukan) ? db.takwimSukan : [];
+        const target = existingList.find((item) => item.id === targetId);
+        if (!target) {
+          res.status(404).json({ status: 'error', message: 'Takwim majlis sukan tidak ditemui.' });
+          return;
+        }
+        db.takwimSukan = existingList.filter((item) => item.id !== targetId);
+        writeDb(db);
+        if (target.fileUrl && target.fileUrl.startsWith('/uploads/')) {
+          try {
+            const fullPath = path.join(UPLOADS_DIR, path.basename(target.fileUrl));
+            if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+        res.json({ status: 'success', message: 'Takwim majlis sukan berjaya dipadam.' });
         return;
       }
 
