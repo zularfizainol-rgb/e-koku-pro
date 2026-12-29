@@ -6,6 +6,7 @@ import {
   Award,
   CheckCircle2,
   Download,
+  FileText,
   Network,
   Pencil,
   Printer,
@@ -41,6 +42,7 @@ import {
 } from '../utils/unitCatalog';
 import { PrintReportHeader } from './PrintReportHeader';
 import { UnitOrgChartModal } from './UnitOrgChartModal';
+import { AjkCommitteePrintModal } from './AjkCommitteePrintModal';
 
 interface AttendancePajskViewProps {
   ahli: AhliJawatan[];
@@ -145,6 +147,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
   const [membersViewMode, setMembersViewMode] = useState<'all' | 'ajk'>('all');
   const [printMembersScope, setPrintMembersScope] = useState<'active' | 'ajk'>('active');
   const [showOrgChartModal, setShowOrgChartModal] = useState(false);
+  const [showAjkFormModal, setShowAjkFormModal] = useState(false);
 
   useEffect(() => {
     const handleAfterPrint = () => {
@@ -1792,6 +1795,17 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
                 <button
                   type="button"
+                  onClick={() => setShowAjkFormModal(true)}
+                  disabled={ahli.length === 0}
+                  title="Cetak Senarai Ahli Jawatankuasa mengikut format rasmi lampiran (Subperaturan 5(1)(b))"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-900 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#0F3D5E]" />
+                  <span>Cetak Borang AJK Rasmi</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => {
                     setPrintMembersScope('active');
                     window.setTimeout(() => window.print(), 40);
@@ -1816,7 +1830,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
 
           <div
             className={`bg-white border border-slate-200 rounded-xl overflow-hidden print-only-sheet print:rounded-none print:border-0 ${
-              showOrgChartModal ? 'no-print' : ''
+              showOrgChartModal || showAjkFormModal ? 'no-print' : ''
             }`}
           >
             <div className="px-6 py-3 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 no-print">
@@ -2289,6 +2303,16 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
       <UnitOrgChartModal
         isOpen={showOrgChartModal}
         onClose={() => setShowOrgChartModal(false)}
+        ahli={ahli}
+        units={units}
+        schoolProfile={schoolProfile}
+        initialMainUnit={selectedMainUnit}
+        initialSubUnit={selectedUnit}
+      />
+
+      <AjkCommitteePrintModal
+        isOpen={showAjkFormModal}
+        onClose={() => setShowAjkFormModal(false)}
         ahli={ahli}
         units={units}
         schoolProfile={schoolProfile}

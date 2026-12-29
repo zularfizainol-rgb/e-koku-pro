@@ -58,9 +58,25 @@
   .print-sukan-landscape {
     page: sukan-landscape;
   }
+  .print-rancangan-portrait {
+    page: rancangan-portrait;
+  }
+  .print-ajk-portrait {
+    page: ajk-portrait;
+  }
 }
 
 @page sukan-landscape {
   size: A4 landscape;
   margin: 8mm;
+}
+
+@page rancangan-portrait {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
+@page ajk-portrait {
+  size: A4 portrait;
+  margin: 14mm 16mm;
 }

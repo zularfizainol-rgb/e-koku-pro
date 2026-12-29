@@ -7,6 +7,7 @@ import {
   FileText,
   Network,
   Pencil,
+  Printer,
   Save,
   Trash2,
   Upload,
@@ -28,6 +29,7 @@ import { normalizeUnitKey } from '../utils/unitCatalog';
 import { ImageWithFallback } from './ImageWithFallback';
 import { UnitOrgChartModal } from './UnitOrgChartModal';
 import { CertificatePrintModal } from './CertificatePrintModal';
+import { RancanganTahunanModal } from './RancanganTahunanModal';
 
 interface SilibusCartaViewProps {
   silibus: SilibusRow[];
@@ -85,6 +87,7 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
   const [deleting, setDeleting] = useState(false);
   const [showOrgChartModal, setShowOrgChartModal] = useState(false);
   const [showCertModal, setShowCertModal] = useState(false);
+  const [showRancanganModal, setShowRancanganModal] = useState(false);
 
   const filteredSubUnits = useMemo(() => {
     if (selectedMainUnit === 'Semua') return units;
@@ -493,6 +496,16 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRancanganModal(true)}
+                  disabled={!selectedUnit}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-gradient-to-r from-teal-600 to-sky-600 hover:from-teal-700 hover:to-sky-700 rounded-lg shadow-xs disabled:opacity-50 whitespace-nowrap cursor-pointer transition-all"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak &amp; Muat Turun</span>
+                </button>
+
                 <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/70 rounded-lg cursor-pointer whitespace-nowrap">
                   <Upload className="w-3.5 h-3.5" />
                   <span>
@@ -921,6 +934,17 @@ export const SilibusCartaView: React.FC<SilibusCartaViewProps> = ({
         schoolProfile={schoolProfile}
         initialMainUnit={selectedMainUnit}
         initialSubUnit={selectedUnit || 'Semua'}
+      />
+
+      <RancanganTahunanModal
+        isOpen={showRancanganModal}
+        onClose={() => setShowRancanganModal(false)}
+        unitName={selectedUnit}
+        unitCategory={selectedUnitMeta?.type}
+        topics={topics}
+        schoolProfile={schoolProfile}
+        pdfUrl={currentPdfUrl}
+        hasUnsavedChanges={hasUnsavedSilibus}
       />
     </div>
   );
