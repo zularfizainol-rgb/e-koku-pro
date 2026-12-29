@@ -1155,7 +1155,7 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                 <p className="text-xs text-slate-500 mt-0.5">
                   {selectedUnit === 'Semua'
                     ? 'Memaparkan semua unit secara lalai. Pilih Sub Unit tertentu untuk menanda dan menyimpan kehadiran mingguan.'
-                    : 'Semua ahli ditetapkan Hadir secara lalai. Klik nama murid untuk menanda Tidak Hadir.'}
+                    : 'Semua ahli ditetapkan Hadir secara lalai. Klik butang Hadir / Tidak Hadir untuk menanda kehadiran.'}
                 </p>
               </div>
 
@@ -1305,11 +1305,14 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                       selectedUnit !== 'Semua' &&
                       absentKeySet.has(normalizeStudentIc(memberKeyId).toLowerCase());
                     return (
-                      <button
+                      <div
                         key={`${m.studentId}-${m.unit}`}
-                        type="button"
-                        onClick={() => toggleAbsent(memberKeyId)}
-                        className={`w-full text-left px-6 py-3.5 flex items-center justify-between gap-4 transition-colors ${
+                        onClick={() => {
+                          if (selectedUnit !== 'Semua') {
+                            toggleAbsent(memberKeyId);
+                          }
+                        }}
+                        className={`w-full text-left px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
                           selectedUnit === 'Semua'
                             ? 'cursor-default hover:bg-slate-50/70'
                             : isAbsent
@@ -1343,24 +1346,41 @@ export const AttendancePajskView: React.FC<AttendancePajskViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="shrink-0">
+                        <div className="shrink-0 self-end sm:self-auto">
                           {selectedUnit === 'Semua' ? (
-                            <span className="text-xs font-medium text-slate-500">
+                            <span className="inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-xs font-medium text-slate-500 bg-slate-100 border border-slate-200 min-w-[120px]">
                               Pilih Sub Unit
                             </span>
-                          ) : isAbsent ? (
-                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-700">
-                              <UserMinus className="w-4 h-4 text-red-600" />
-                              <span>Tidak Hadir</span>
-                            </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                              <UserCheck className="w-4 h-4 text-emerald-600" />
-                              <span>Hadir</span>
-                            </span>
+                            <button
+                              type="button"
+                              aria-pressed={!isAbsent}
+                              aria-label={`${m.name}: ${isAbsent ? 'Tidak Hadir' : 'Hadir'}. Tekan untuk tukar status kehadiran.`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleAbsent(memberKeyId);
+                              }}
+                              className={`inline-flex items-center justify-center gap-2 min-w-[136px] px-4 py-2 rounded-lg text-xs font-semibold shadow-sm border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-offset-1 ${
+                                isAbsent
+                                  ? 'bg-red-600 hover:bg-red-700 active:bg-red-800 text-white border-red-700 focus:ring-red-500'
+                                  : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white border-emerald-700 focus:ring-emerald-500'
+                              }`}
+                            >
+                              {isAbsent ? (
+                                <>
+                                  <UserMinus className="w-4 h-4 shrink-0" />
+                                  <span>Tidak Hadir</span>
+                                </>
+                              ) : (
+                                <>
+                                  <UserCheck className="w-4 h-4 shrink-0" />
+                                  <span>Hadir</span>
+                                </>
+                              )}
+                            </button>
                           )}
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
