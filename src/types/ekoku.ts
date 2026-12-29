@@ -155,6 +155,29 @@ export interface AdminAuthStatus {
   source: 'env' | 'db' | 'gas' | 'none';
 }
 
+export const BORANG_KATEGORI_LIST = [
+  'Kejohanan / MSSM',
+  'Kebenaran & Kesihatan',
+  'Pendaftaran & Keahlian',
+  'Aktiviti & Program',
+  'Lain-lain',
+] as const;
+
+export type KategoriBorang = (typeof BORANG_KATEGORI_LIST)[number];
+
+export interface BorangItem {
+  id: string;
+  title: string;
+  code?: string;
+  category: string;
+  description?: string;
+  fileUrl: string;
+  fileName: string;
+  fileType?: 'pdf' | 'image';
+  isDefault?: boolean;
+  updatedAt: string;
+}
+
 export interface EkokuDataset {
   status: 'success' | 'error';
   message?: string;
@@ -171,6 +194,7 @@ export interface EkokuDataset {
   carta: CartaRow[];
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
+  borang?: BorangItem[];
   registrationSettings?: RegistrationSettings;
 }
 

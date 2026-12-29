@@ -21,7 +21,8 @@ var DB_CONFIG = {
     Carta_Unit: ['unit', 'fileUrl', 'fileName', 'updatedAt'],
     Ahli_Jawatan: ['studentId', 'noIc', 'name', 'tahun', 'kelas', 'unit', 'jawatan', 'skorJawatan', 'jantina', 'kategori'],
     Rekod_Kehadiran: ['unit', 'week', 'date', 'totalAhli', 'totalHadir', 'absentIds', 'absentNames'],
-    Profil_Sekolah: ['schoolName', 'schoolCode', 'headmasterName', 'schoolLogo', 'ts25Logo']
+    Profil_Sekolah: ['schoolName', 'schoolCode', 'headmasterName', 'schoolLogo', 'ts25Logo'],
+    Borang_Koku: ['id', 'code', 'title', 'category', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt']
   }
 };
 
@@ -764,6 +765,20 @@ function doGet() {
       }
     }
 
+    var borangRows = readSheetRows_(ss, 'Borang_Koku').map(function (b) {
+      return {
+        id: String(b.id || ''),
+        code: b.code ? String(b.code) : undefined,
+        title: String(b.title || ''),
+        category: String(b.category || 'Lain-lain'),
+        description: b.description ? String(b.description) : undefined,
+        fileUrl: String(b.fileUrl || ''),
+        fileName: String(b.fileName || 'Borang'),
+        fileType: String(b.fileType || 'pdf') === 'image' ? 'image' : 'pdf',
+        updatedAt: String(b.updatedAt || '')
+      };
+    }).filter(function (b) { return Boolean(b.id && b.title && b.fileUrl); });
+
     return jsonOut_({
       status: 'success',
       adminAuthStatus: getAdminAuthStatusGas_(),
@@ -775,7 +790,8 @@ function doGet() {
       silibus: silibus,
       carta: carta,
       ahli: ahli,
-      kehadiran: kehadiran
+      kehadiran: kehadiran,
+      borang: borangRows
     });
   } catch (err) {
     return jsonOut_({ status: 'error', message: String(err) });
@@ -797,6 +813,8 @@ var ADMIN_ONLY_GAS_ACTIONS_ = {
   SET_DEFAULT_JAWATAN_AKTIF: true,
   SAVE_REGISTRATION_SETTINGS: true,
   SYNC_AND_CLEAN_DB: true,
+  ADD_BORANG: true,
+  DELETE_BORANG: true,
   CLEAR_ALL_DATA: true,
   DELETE_STUDENT: true,
   DELETE_MEMBER: true
@@ -959,6 +977,7 @@ function doPost(e) {
   var preUploadedImgs = null;
   var preUploadedCartaUrl = '';
   var preUploadedPdfUrl = '';
+  var preUploadedBorangUrl = '';
   var preUploadedSLogo = '';
   var preUploadedTLogo = '';
 
@@ -974,6 +993,12 @@ function doPost(e) {
     preUploadedCartaUrl = saveBase64ToDrive_(data.fileData, 'Carta_' + data.unit + '_' + (data.fileName || 'carta'));
   } else if (action === 'SAVE_SILIBUS' && data.pdfData && String(data.pdfData).indexOf('data:') === 0) {
     preUploadedPdfUrl = saveBase64ToDrive_(data.pdfData, 'Silibus_' + data.unit + '_' + (data.pdfName || 'dokumen'));
+  } else if (action === 'ADD_BORANG' && data.fileData && String(data.fileData).indexOf('data:') === 0) {
+    var bMatch = String(data.fileData).match(/^data:(application\\/pdf|image\\/png|image\\/jpeg|image\\/jpg|image\\/webp);base64,/i);
+    if (!bMatch) {
+      return jsonOut_({ status: 'error', message: 'Format fail borang tidak disokong. Gunakan PDF, PNG, JPG atau WebP sahaja.' });
+    }
+    preUploadedBorangUrl = saveBase64ToDrive_(data.fileData, 'Borang_' + (data.code || data.title || 'dokumen'));
   } else if (action === 'SAVE_SCHOOL_PROFILE') {
     var rawPreS = String(data.schoolLogo || '').trim();
     var rawPreT = String(data.ts25Logo || '').trim();
@@ -2036,6 +2061,68 @@ function doPost(e) {
       }
       writeCleanAhliSheet_(ss, nextAhliRows);
       return jsonOut_({ status: 'success', message: 'Pendaftaran unit kokurikulum berjaya disimpan sebagai Ahli Aktif (4 markah).' });
+    }
+
+    if (action === 'ADD_BORANG') {
+      var bSheet = getSheetOrCreate_(ss, 'Borang_Koku');
+      var bHeaders = getSheetHeaders_(bSheet, DB_CONFIG.SHEETS.Borang_Koku);
+      var bTitle = String(data.title || '').trim();
+      var bUrl = preUploadedBorangUrl || String(data.fileUrl || '').trim();
+      if (!bTitle || !bUrl) {
+        return jsonOut_({ status: 'error', message: 'Tajuk dan fail/pautan borang diperlukan.' });
+      }
+      if (!preUploadedBorangUrl && bUrl.indexOf('https://') !== 0 && bUrl.indexOf('http://') !== 0 && bUrl.indexOf('/assets/') !== 0) {
+        return jsonOut_({ status: 'error', message: 'Pautan borang mestilah bermula dengan https:// atau http://.' });
+      }
+      var bId = String(data.id || ('borang-' + Date.now()));
+      var bFileType = String(data.fileType || '').toLowerCase() === 'image' || /\\.(png|jpe?g|webp)(\\?|$)/i.test(String(data.fileName || bUrl)) ? 'image' : 'pdf';
+      var bItem = {
+        id: bId,
+        code: String(data.code || '').trim(),
+        title: bTitle,
+        category: String(data.category || 'Lain-lain').trim(),
+        description: String(data.description || '').trim(),
+        fileUrl: bUrl,
+        fileName: String(data.fileName || bTitle).trim(),
+        fileType: bFileType,
+        updatedAt: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy')
+      };
+      var existingBRows = readSheetRows_(ss, 'Borang_Koku').filter(function (row) {
+        return String(row.id || '') !== bId;
+      });
+      existingBRows.unshift(bItem);
+      if (bSheet.getLastRow() > 1) {
+        bSheet.getRange(2, 1, bSheet.getLastRow() - 1, Math.max(bHeaders.length, bSheet.getLastColumn())).clearContent();
+      }
+      var bMatrix = existingBRows.map(function (obj) { return writeRowByHeaders_(bHeaders, obj); });
+      bSheet.getRange(2, 1, bMatrix.length, bHeaders.length).setValues(bMatrix);
+      return jsonOut_({ status: 'success', borangItem: bItem, message: 'Borang baharu berjaya disimpan ke Google Sheets & Drive!' });
+    }
+
+    if (action === 'DELETE_BORANG') {
+      var delBId = String(data.id || '').trim();
+      var defaultIdsGas = {
+        'default-r01-mssm': true,
+        'default-r02-mssm': true,
+        'default-kebenaran-ibubapa': true,
+        'default-perakuan-kesihatan': true
+      };
+      if (!delBId || defaultIdsGas[delBId]) {
+        return jsonOut_({ status: 'error', message: 'Borang rasmi terbina dalam tidak boleh dipadam.' });
+      }
+      var dbSheet = ss.getSheetByName('Borang_Koku');
+      if (dbSheet && dbSheet.getLastRow() > 1) {
+        var dbHeaders = getSheetHeaders_(dbSheet, DB_CONFIG.SHEETS.Borang_Koku);
+        var keptBRows = readSheetRows_(ss, 'Borang_Koku').filter(function (row) {
+          return String(row.id || '') !== delBId;
+        });
+        dbSheet.getRange(2, 1, dbSheet.getLastRow() - 1, Math.max(dbHeaders.length, dbSheet.getLastColumn())).clearContent();
+        if (keptBRows.length > 0) {
+          var keptMatrix = keptBRows.map(function (obj) { return writeRowByHeaders_(dbHeaders, obj); });
+          dbSheet.getRange(2, 1, keptMatrix.length, dbHeaders.length).setValues(keptMatrix);
+        }
+      }
+      return jsonOut_({ status: 'success', message: 'Borang berjaya dipadam.' });
     }
 
     return jsonOut_({ status: 'error', message: 'Tindakan tidak dikenali: ' + action });

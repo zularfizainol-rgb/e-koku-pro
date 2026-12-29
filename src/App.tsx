@@ -5,6 +5,7 @@ import {
   Cloud,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   LayoutDashboard,
   Lock,
   Menu,
@@ -35,6 +36,7 @@ import { AttendancePajskView } from './components/AttendancePajskView';
 import { StudentDataView } from './components/StudentDataView';
 import { TakwimView } from './components/TakwimView';
 import { SilibusCartaView } from './components/SilibusCartaView';
+import { BorangView } from './components/BorangView';
 import { SettingsGasView } from './components/SettingsGasView';
 import { ParentCheckView } from './components/ParentCheckView';
 import { AdminPinModal } from './components/AdminPinModal';
@@ -48,6 +50,7 @@ type TabKey =
   | 'parent-check'
   | 'takwim'
   | 'silibus'
+  | 'borang'
   | 'settings';
 
 const NAV_ITEMS: { key: TabKey; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -57,6 +60,7 @@ const NAV_ITEMS: { key: TabKey; label: string; icon: React.ComponentType<{ class
   { key: 'reports', label: 'Laporan OPR', icon: FileText },
   { key: 'takwim', label: 'Takwim Koku', icon: Calendar },
   { key: 'silibus', label: 'Silibus & Carta', icon: BookOpen },
+  { key: 'borang', label: 'Borang Rasmi', icon: FolderOpen },
   { key: 'settings', label: 'Tetapan & GAS', icon: Cloud },
   { key: 'parent-check', label: 'Semakan Ibu Bapa', icon: UserSearch },
 ];
@@ -701,6 +705,14 @@ export default function App() {
                   units={effectiveUnits}
                   ahli={data.ahli}
                   schoolProfile={data.schoolProfile}
+                  onRefresh={scheduleBackgroundRefresh}
+                />
+              )}
+
+              {activeTab === 'borang' && (
+                <BorangView
+                  borang={data.borang}
+                  role={role}
                   onRefresh={scheduleBackgroundRefresh}
                 />
               )}

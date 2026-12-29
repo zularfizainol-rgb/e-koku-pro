@@ -1,5 +1,6 @@
 import {
   AhliJawatan,
+  BorangItem,
   CartaRow,
   EkokuDataset,
   KategoriUnit,
@@ -12,6 +13,7 @@ import {
   TakwimItem,
   UnitCatalogItem,
 } from '../types/ekoku';
+import { DEFAULT_BORANG_IDS, detectBorangFileType, isSafeBorangUrl } from './defaultBorang';
 
 const STORAGE_STATIC_DB_KEY = 'ekoku_pro_static_db_v2';
 const LEGACY_STATIC_DB_KEY = 'ekoku_pro_static_db_v1';
@@ -25,6 +27,7 @@ interface LocalDbState {
   carta: CartaRow[];
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
+  borang?: BorangItem[];
   registrationSettings?: {
     isOpen: boolean;
     allowedStreams: string[];
@@ -122,6 +125,7 @@ function readStaticDb(): LocalDbState {
     if (raw) {
       const parsed = JSON.parse(raw) as LocalDbState;
       if (!Array.isArray(parsed.units)) parsed.units = [];
+      if (!Array.isArray(parsed.borang)) parsed.borang = [];
       return parsed;
     }
   } catch {
@@ -252,6 +256,7 @@ export function getStaticDataset(): EkokuDataset {
     carta: db.carta,
     ahli: db.ahli,
     kehadiran: db.kehadiran,
+    borang: db.borang || [],
     registrationSettings: db.registrationSettings || {
       isOpen: false,
       allowedStreams: ['Tahun 4'],
@@ -1023,6 +1028,53 @@ export function applyStaticAction<T = Record<string, unknown>>(
       schoolProfile: db.schoolProfile,
       message: 'Profil sekolah disimpan.',
     } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'ADD_BORANG') {
+    const title = String(data?.title || '').trim();
+    const rawUrl = String(data?.fileData || data?.fileUrl || '').trim();
+    if (!title) {
+      throw new Error('Tajuk borang wajib diisi.');
+    }
+    if (!isSafeBorangUrl(rawUrl)) {
+      throw new Error('Fail atau pautan borang tidak sah. Sila gunakan PDF, imej (PNG/JPG/WebP), atau pautan HTTPS yang sah.');
+    }
+    const id = String(data?.id || `borang-${Date.now()}`);
+    const fileName = String(data?.fileName || `${title.replace(/\s+/g, '_')}.pdf`).trim();
+    const fileType = detectBorangFileType(rawUrl, fileName, data?.fileType);
+    const updatedAt = new Date().toLocaleDateString('ms-MY');
+    const item: BorangItem = {
+      id,
+      title,
+      code: String(data?.code || '').trim() || undefined,
+      category: String(data?.category || 'Lain-lain').trim(),
+      description: String(data?.description || '').trim() || undefined,
+      fileUrl: rawUrl,
+      fileName,
+      fileType,
+      updatedAt,
+    };
+    if (!Array.isArray(db.borang)) db.borang = [];
+    db.borang = [item, ...db.borang.filter((b) => b.id !== item.id)];
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      borangItem: item,
+      message: 'Borang baharu berjaya ditambah (mod pelayar).',
+    } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'DELETE_BORANG') {
+    const targetId = String(data?.id || '').trim();
+    if (!targetId || DEFAULT_BORANG_IDS.has(targetId)) {
+      throw new Error('Borang rasmi terbina dalam tidak boleh dipadam.');
+    }
+    db.borang = (db.borang || []).filter((b) => b.id !== targetId);
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      message: 'Borang berjaya dipadam.',
+    } as { status: string; message?: string } & T;
   }
 
   return { status: 'success' } as { status: string; message?: string } & T;

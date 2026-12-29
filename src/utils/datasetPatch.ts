@@ -1,5 +1,6 @@
 import {
   AhliJawatan,
+  BorangItem,
   EkokuDataset,
   KategoriUnit,
   KATEGORI_UNIT_LIST,
@@ -624,6 +625,36 @@ export function applyDatasetMutation(
       carta: [],
       ahli: [],
       kehadiran: [],
+    };
+  }
+
+  if (action === 'ADD_BORANG') {
+    const savedItem = (response?.borangItem as BorangItem | undefined);
+    const id = String(savedItem?.id || data.id || `borang-${Date.now()}`);
+    const nextItem: BorangItem = {
+      id,
+      title: String(savedItem?.title || data.title || '').trim(),
+      code: String(savedItem?.code || data.code || '').trim() || undefined,
+      category: String(savedItem?.category || data.category || 'Lain-lain').trim(),
+      description: String(savedItem?.description || data.description || '').trim() || undefined,
+      fileUrl: String(savedItem?.fileUrl || data.fileUrl || data.fileData || '').trim(),
+      fileName: String(savedItem?.fileName || data.fileName || 'Borang').trim(),
+      fileType: (savedItem?.fileType || data.fileType) === 'image' ? 'image' : 'pdf',
+      updatedAt: String(savedItem?.updatedAt || new Date().toLocaleDateString('ms-MY')),
+    };
+    const existing = Array.isArray(prev.borang) ? prev.borang : [];
+    return {
+      ...prev,
+      borang: [nextItem, ...existing.filter((b) => b.id !== nextItem.id)],
+    };
+  }
+
+  if (action === 'DELETE_BORANG') {
+    const targetId = String(data.id || '');
+    const existing = Array.isArray(prev.borang) ? prev.borang : [];
+    return {
+      ...prev,
+      borang: existing.filter((b) => b.id !== targetId),
     };
   }
 
