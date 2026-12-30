@@ -14,7 +14,8 @@ var DB_CONFIG = {
       'id', 'reportCategory', 'type', 'unit', 'week', 'date',
       'attendance', 'participantCount', 'achievement', 'pikebm', 'kbat',
       'title', 'summary', 'impact', 'teacher', 'status',
-      'verifiedBy', 'verifiedDate', 'img1', 'img2', 'img3', 'img4', 'img5', 'img6', 'location'
+      'verifiedBy', 'verifiedDate', 'img1', 'img2', 'img3', 'img4', 'img5', 'img6', 'location',
+      'administrator', 'objective', 'constraints'
     ],
     Takwim_Koku: ['id', 'date', 'title', 'cat', 'status', 'linkedId'],
     Silibus_Unit: ['unit', 'week', 'topic', 'skill', 'done', 'pdfUrl'],
@@ -615,6 +616,9 @@ function doGet() {
         date: String(r.date || ''),
         attendance: String(r.attendance || ''),
         location: r.location ? String(r.location) : undefined,
+        administrator: r.administrator ? String(r.administrator) : undefined,
+        objective: r.objective ? String(r.objective) : undefined,
+        constraints: r.constraints ? String(r.constraints) : undefined,
         participantCount: r.participantCount ? String(r.participantCount) : undefined,
         achievement: r.achievement ? String(r.achievement) : undefined,
         pikebm: String(r.pikebm || ''),
@@ -1148,11 +1152,18 @@ function doPost(e) {
         verifiedDate: '',
         img1: imgs[0] || '', img2: imgs[1] || '', img3: imgs[2] || '',
         img4: imgs[3] || '', img5: '', img6: '',
-        location: String(data.location || '').trim()
+        location: String(data.location || '').trim(),
+        administrator: String(data.administrator || '').trim(),
+        objective: String(data.objective || '').trim(),
+        constraints: String(data.constraints || '').trim()
       };
-      if (headers.indexOf('location') === -1) {
-        headers.push('location');
-        sheet.getRange(1, headers.length).setValue('location');
+      headers = getSheetHeaders_(sheet, DB_CONFIG.SHEETS.Laporan_OPR);
+      var extraCols = ['location', 'administrator', 'objective', 'constraints'];
+      for (var ec = 0; ec < extraCols.length; ec++) {
+        if (headers.indexOf(extraCols[ec]) === -1) {
+          headers.push(extraCols[ec]);
+          sheet.getRange(1, headers.length).setValue(extraCols[ec]);
+        }
       }
       sheet.appendRow(writeRowByHeaders_(headers, rowObj));
       if (rowObj.reportCategory !== 'Laporan Pertandingan / Program') {
@@ -1198,12 +1209,18 @@ function doPost(e) {
         verifiedDate: String(prevRep.verifiedDate || ''),
         img1: uImgs[0] || '', img2: uImgs[1] || '', img3: uImgs[2] || '',
         img4: uImgs[3] || '', img5: '', img6: '',
-        location: data.location !== undefined ? String(data.location || '').trim() : String(prevRep.location || '')
+        location: data.location !== undefined ? String(data.location || '').trim() : String(prevRep.location || ''),
+        administrator: data.administrator !== undefined ? String(data.administrator || '').trim() : String(prevRep.administrator || ''),
+        objective: data.objective !== undefined ? String(data.objective || '').trim() : String(prevRep.objective || ''),
+        constraints: data.constraints !== undefined ? String(data.constraints || '').trim() : String(prevRep.constraints || '')
       };
       uRepHeaders = getSheetHeaders_(uRepSheet, DB_CONFIG.SHEETS.Laporan_OPR);
-      if (uRepHeaders.indexOf('location') === -1) {
-        uRepHeaders.push('location');
-        uRepSheet.getRange(1, uRepHeaders.length).setValue('location');
+      var uExtraCols = ['location', 'administrator', 'objective', 'constraints'];
+      for (var uec = 0; uec < uExtraCols.length; uec++) {
+        if (uRepHeaders.indexOf(uExtraCols[uec]) === -1) {
+          uRepHeaders.push(uExtraCols[uec]);
+          uRepSheet.getRange(1, uRepHeaders.length).setValue(uExtraCols[uec]);
+        }
       }
       uRepSheet.getRange(foundRepIdx + 2, 1, 1, uRepHeaders.length).setValues([writeRowByHeaders_(uRepHeaders, updatedRowObj)]);
       if (updatedRowObj.reportCategory !== 'Laporan Pertandingan / Program') {

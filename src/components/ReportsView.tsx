@@ -163,6 +163,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [kbat, setKbat] = useState(KBAT_OPTIONS[0]);
   const [title, setTitle] = useState('');
   const [location, setLocation] = useState('');
+  const [administrator, setAdministrator] = useState('');
+  const [objective, setObjective] = useState('');
+  const [constraints, setConstraints] = useState('');
   const [participantCount, setParticipantCount] = useState('');
   const [achievement, setAchievement] = useState(PENCAPAIAN_OPTIONS[0]);
   const [summary, setSummary] = useState('');
@@ -229,6 +232,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setKbat(KBAT_OPTIONS[0]);
     setTitle('');
     setLocation('');
+    setAdministrator('');
+    setObjective('');
+    setConstraints('');
     setParticipantCount('');
     setAchievement(PENCAPAIAN_OPTIONS[0]);
     setSummary('');
@@ -316,6 +322,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     );
     setTitle(rep.title || '');
     setLocation(rep.location || '');
+    setAdministrator(rep.administrator || '');
+    setObjective(rep.objective || '');
+    setConstraints(rep.constraints || '');
     setParticipantCount(rep.participantCount || '');
     setAchievement(
       rep.achievement && PENCAPAIAN_OPTIONS.includes(rep.achievement)
@@ -511,6 +520,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       date,
       attendance: isWeeklyReport ? buildFormattedAttendance() : '-',
       location: isWeeklyReport ? location.trim() || undefined : undefined,
+      administrator: isAssemblyReport ? administrator.trim() || undefined : undefined,
+      objective: isAssemblyReport ? objective.trim() || undefined : undefined,
+      constraints: isAssemblyReport ? constraints.trim() || undefined : undefined,
       participantCount: isCompetitionReport ? participantCount.trim() : undefined,
       achievement: isCompetitionReport ? achievement : undefined,
       pikebm: isWeeklyReport ? pikebm : '-',
@@ -1032,7 +1044,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       ? 'Pilih Unit Besar & Unit Kecil, rekod kehadiran 3 aliran (Tahun 4/5/6), isi aktiviti serta sehingga 4 gambar evidens.'
                       : isCompetitionReport
                         ? 'Isi butiran pertandingan/program, peringkat, bilangan murid, pencapaian, laporan serta sehingga 4 gambar evidens.'
-                        : 'Pilih Unit Besar & unit kecil yang bertugas, bulan perhimpunan, isi laporan serta sehingga 4 gambar evidens.'}
+                        : 'Pilih Unit Besar & unit kecil bertugas, bulan perhimpunan, isi Nama Pentadbir, Objektif, Program/Aktiviti, Kekangan, Refleksi/Impak serta 4 gambar aktiviti.'}
                 </p>
               </div>
               <button
@@ -1509,10 +1521,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   </div>
                 )}
 
-                {/* PIKeBM, KBAT & Guru */}
+                {/* PIKeBM, KBAT, Guru & Nama Pentadbir */}
                 <div
                   className={`grid grid-cols-1 gap-4 ${
-                    isWeeklyReport ? 'sm:grid-cols-2 lg:grid-cols-4' : ''
+                    isWeeklyReport
+                      ? 'sm:grid-cols-2 lg:grid-cols-4'
+                      : isAssemblyReport
+                        ? 'sm:grid-cols-2'
+                        : ''
                   }`}
                 >
                   {isWeeklyReport && (
@@ -1570,6 +1586,27 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
                     />
                   </div>
+
+                  {isAssemblyReport && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Nama Pentadbir
+                      </label>
+                      <input
+                        type="text"
+                        list="opr-admin-suggestions"
+                        value={administrator}
+                        onChange={(e) => setAdministrator(e.target.value)}
+                        placeholder="cth: En. Zulkaimi bin Mohamad (Guru Besar)"
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      />
+                      <datalist id="opr-admin-suggestions">
+                        {schoolProfile?.headmasterName && (
+                          <option value={schoolProfile.headmasterName} />
+                        )}
+                      </datalist>
+                    </div>
+                  )}
                 </div>
 
                 {isWeeklyReport && (
@@ -1613,63 +1650,163 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   </div>
                 )}
 
-                {/* Ringkasan Aktiviti & Impak */}
-                <div className="space-y-4">
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-slate-800">
-                        {isCompetitionReport
-                          ? 'Laporan Pertandingan / Program'
-                          : 'Perincian & Ringkasan Aktiviti Yang Dilaksanakan'}
-                      </label>
-                      <span className="text-[11px] text-slate-500 font-mono-tabular">
-                        {summary.length} aksara
-                      </span>
+                {/* Kandungan Laporan */}
+                {isAssemblyReport ? (
+                  <div className="space-y-4">
+                    {/* OBJEKTIF */}
+                    <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
+                      <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="assembly-objective"
+                          className="text-[11px] font-bold uppercase tracking-wide"
+                        >
+                          OBJEKTIF
+                        </label>
+                        <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                          {objective.length} aksara
+                        </span>
+                      </div>
+                      <textarea
+                        id="assembly-objective"
+                        rows={3}
+                        value={objective}
+                        onChange={(e) => setObjective(e.target.value)}
+                        placeholder={`1. Melatih murid mematuhi arahan, menepati masa, dan berpakaian kemas mengikut peraturan unit masing-masing.\n2. Memberi ruang kepada pemimpin pelajar memimpin perbarisan dan kawad kaki.`}
+                        className="w-full px-4 py-3 text-sm bg-white border-0 min-h-[88px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#0F3D5E]/25"
+                      />
                     </div>
-                    <textarea
-                      rows={5}
-                      value={summary}
-                      onChange={(e) => setSummary(e.target.value)}
-                      placeholder={
-                        isCompetitionReport
-                          ? `Huraikan perjalanan pertandingan atau program (pendaftaran, pusingan/acara yang disertai, penglibatan murid dan keputusan keseluruhan)...`
-                          : `Senaraikan dan huraikan semua aktiviti yang dijalankan secara terperinci (boleh guna senarai bernombor):\n1. Aktiviti pemanasan / taklimat keselamatan\n2. Latihan amali kemahiran teras unit\n3. Sisipan aktiviti PIKeBM dan refleksi kumpulan...`
-                      }
-                      required
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[140px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
-                    />
-                  </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="block text-xs font-semibold text-slate-800">
-                        {isCompetitionReport
-                          ? 'Impak (Keberhasilan, Refleksi Pencapaian Murid & Penambahbaikan)'
-                          : 'Impak, Keberhasilan & Refleksi Pencapaian Murid'}
-                      </label>
-                      <span className="text-[11px] text-slate-500 font-mono-tabular">
-                        {impact.length} aksara
-                      </span>
+                    {/* PROGRAM / AKTIVITI */}
+                    <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
+                      <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="assembly-summary"
+                          className="text-[11px] font-bold uppercase tracking-wide"
+                        >
+                          PROGRAM / AKTIVITI
+                        </label>
+                        <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                          {summary.length} aksara
+                        </span>
+                      </div>
+                      <textarea
+                        id="assembly-summary"
+                        rows={6}
+                        value={summary}
+                        onChange={(e) => setSummary(e.target.value)}
+                        required
+                        placeholder={`1. Nyanyian lagu Negaraku, Wilayah dan Sekolah.\n2. Bacaan ikrar Rukun Negara, Visi dan Misi Sekolah.\n3. Tabik hormat dan pelaporan perhimpunan.\n4. Penyampaian hadiah / penghargaan.\n5. Ucapan pentadbir.\n6. Tabik hormat dan kebenaran untuk keluar baris.`}
+                        className="w-full px-4 py-3 text-sm bg-white border-0 min-h-[156px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#0F3D5E]/25"
+                      />
                     </div>
-                    <textarea
-                      rows={4}
-                      value={impact}
-                      onChange={(e) => setImpact(e.target.value)}
-                      placeholder={
-                        isCompetitionReport
-                          ? `Nyatakan dengan jelas:\n• Keberhasilan program/pertandingan\n• Refleksi pencapaian murid\n• Cadangan penambahbaikan untuk penyertaan akan datang...`
-                          : `Nyatakan impak pembelajaran, peratusan penguasaan kemahiran mengikut aliran Tahun 4/5/6, sahsiah murid serta cadangan penambahbaikan untuk perjumpaan berikutnya...`
-                      }
-                      className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[120px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
-                    />
+
+                    {/* KEKANGAN & PENILAIAN / REFLEKSI / IMPAK */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
+                        <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="assembly-constraints"
+                            className="text-[11px] font-bold uppercase tracking-wide"
+                          >
+                            KEKANGAN
+                          </label>
+                          <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                            {constraints.length} aksara
+                          </span>
+                        </div>
+                        <textarea
+                          id="assembly-constraints"
+                          rows={4}
+                          value={constraints}
+                          onChange={(e) => setConstraints(e.target.value)}
+                          placeholder={`1. Masih ramai murid yang tidak memakai baju uniform lengkap.\n2. Perjalanan perhimpunan kurang lancar disebabkan kekangan masa latihan.`}
+                          className="w-full px-4 py-3 text-sm bg-white border-0 min-h-[118px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#0F3D5E]/25"
+                        />
+                      </div>
+
+                      <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
+                        <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="assembly-impact"
+                            className="text-[11px] font-bold uppercase tracking-wide"
+                          >
+                            PENILAIAN / REFLEKSI / IMPAK
+                          </label>
+                          <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                            {impact.length} aksara
+                          </span>
+                        </div>
+                        <textarea
+                          id="assembly-impact"
+                          rows={4}
+                          value={impact}
+                          onChange={(e) => setImpact(e.target.value)}
+                          placeholder={`1. Murid-murid diberi masa untuk melengkapkan uniform.\n2. Latihan menguruskan perhimpunan perlu dibuat lebih awal sebelum tiba minggu ke-3.`}
+                          className="w-full px-4 py-3 text-sm bg-white border-0 min-h-[118px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-inset focus:ring-[#0F3D5E]/25"
+                        />
+                      </div>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-semibold text-slate-800">
+                          {isCompetitionReport
+                            ? 'Laporan Pertandingan / Program'
+                            : 'Perincian & Ringkasan Aktiviti Yang Dilaksanakan'}
+                        </label>
+                        <span className="text-[11px] text-slate-500 font-mono-tabular">
+                          {summary.length} aksara
+                        </span>
+                      </div>
+                      <textarea
+                        rows={5}
+                        value={summary}
+                        onChange={(e) => setSummary(e.target.value)}
+                        placeholder={
+                          isCompetitionReport
+                            ? `Huraikan perjalanan pertandingan atau program (pendaftaran, pusingan/acara yang disertai, penglibatan murid dan keputusan keseluruhan)...`
+                            : `Senaraikan dan huraikan semua aktiviti yang dijalankan secara terperinci (boleh guna senarai bernombor):\n1. Aktiviti pemanasan / taklimat keselamatan\n2. Latihan amali kemahiran teras unit\n3. Sisipan aktiviti PIKeBM dan refleksi kumpulan...`
+                        }
+                        required
+                        className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[140px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-semibold text-slate-800">
+                          {isCompetitionReport
+                            ? 'Impak (Keberhasilan, Refleksi Pencapaian Murid & Penambahbaikan)'
+                            : 'Impak, Keberhasilan & Refleksi Pencapaian Murid'}
+                        </label>
+                        <span className="text-[11px] text-slate-500 font-mono-tabular">
+                          {impact.length} aksara
+                        </span>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={impact}
+                        onChange={(e) => setImpact(e.target.value)}
+                        placeholder={
+                          isCompetitionReport
+                            ? `Nyatakan dengan jelas:\n• Keberhasilan program/pertandingan\n• Refleksi pencapaian murid\n• Cadangan penambahbaikan untuk penyertaan akan datang...`
+                            : `Nyatakan impak pembelajaran, peratusan penguasaan kemahiran mengikut aliran Tahun 4/5/6, sahsiah murid serta cadangan penambahbaikan untuk perjumpaan berikutnya...`
+                        }
+                        className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg min-h-[120px] resize-y leading-relaxed focus:outline-none focus:ring-2 focus:ring-[#0F3D5E]/20 focus:border-[#0F3D5E]"
+                      />
+                    </div>
+                  </div>
+                )}
 
                 {/* 4-Photo Upload Grid (2x2 Balanced) */}
                 <div>
                   <div className="flex items-center justify-between mb-2">
                     <label className="block text-xs font-semibold text-slate-800">
-                      Muat Naik Gambar Evidens (Maksimum 4 Keping)
+                      {isAssemblyReport
+                        ? 'Gambar Aktiviti (Maksimum 4 Keping)'
+                        : 'Muat Naik Gambar Evidens (Maksimum 4 Keping)'}
                     </label>
                     <span className="text-[11px] text-slate-500 font-mono-tabular">
                       {images.filter(Boolean).length} / 4 dipilih

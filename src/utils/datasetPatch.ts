@@ -96,6 +96,9 @@ export function applyDatasetMutation(
       date: String(data.date || ''),
       attendance: String(data.attendance || '-'),
       location: data.location ? String(data.location).trim() : undefined,
+      administrator: data.administrator ? String(data.administrator).trim() : undefined,
+      objective: data.objective ? String(data.objective).trim() : undefined,
+      constraints: data.constraints ? String(data.constraints).trim() : undefined,
       participantCount: data.participantCount ? String(data.participantCount) : undefined,
       achievement: data.achievement ? String(data.achievement) : undefined,
       pikebm: String(data.pikebm || '-'),
@@ -148,6 +151,18 @@ export function applyDatasetMutation(
           data.location !== undefined
             ? String(data.location).trim() || undefined
             : r.location,
+        administrator:
+          data.administrator !== undefined
+            ? String(data.administrator).trim() || undefined
+            : r.administrator,
+        objective:
+          data.objective !== undefined
+            ? String(data.objective).trim() || undefined
+            : r.objective,
+        constraints:
+          data.constraints !== undefined
+            ? String(data.constraints).trim() || undefined
+            : r.constraints,
         participantCount: data.participantCount ? String(data.participantCount) : undefined,
         achievement: data.achievement ? String(data.achievement) : undefined,
         pikebm: String(data.pikebm ?? r.pikebm ?? '-'),

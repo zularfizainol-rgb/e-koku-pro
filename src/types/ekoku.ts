@@ -30,6 +30,9 @@ export interface LaporanOPR {
   date: string;
   attendance: string;
   location?: string;
+  administrator?: string;
+  objective?: string;
+  constraints?: string;
   participantCount?: string;
   achievement?: string;
   pikebm: string;
