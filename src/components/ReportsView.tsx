@@ -1654,15 +1654,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 {isAssemblyReport ? (
                   <div className="space-y-4">
                     {/* OBJEKTIF */}
-                    <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
-                      <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                    <div className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white">
+                      <div className="px-4 py-1.5 bg-[#0F3D5E] text-white flex items-center justify-between gap-2">
                         <label
                           htmlFor="assembly-objective"
                           className="text-[11px] font-bold uppercase tracking-wide"
                         >
                           OBJEKTIF
                         </label>
-                        <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                        <span className="text-[10px] text-sky-100 font-mono-tabular">
                           {objective.length} aksara
                         </span>
                       </div>
@@ -1677,15 +1677,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     </div>
 
                     {/* PROGRAM / AKTIVITI */}
-                    <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
-                      <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                    <div className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white">
+                      <div className="px-4 py-1.5 bg-[#0F3D5E] text-white flex items-center justify-between gap-2">
                         <label
                           htmlFor="assembly-summary"
                           className="text-[11px] font-bold uppercase tracking-wide"
                         >
                           PROGRAM / AKTIVITI
                         </label>
-                        <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                        <span className="text-[10px] text-sky-100 font-mono-tabular">
                           {summary.length} aksara
                         </span>
                       </div>
@@ -1702,15 +1702,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                     {/* KEKANGAN & PENILAIAN / REFLEKSI / IMPAK */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
-                        <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                      <div className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white">
+                        <div className="px-4 py-1.5 bg-[#0F3D5E] text-white flex items-center justify-between gap-2">
                           <label
                             htmlFor="assembly-constraints"
                             className="text-[11px] font-bold uppercase tracking-wide"
                           >
                             KEKANGAN
                           </label>
-                          <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                          <span className="text-[10px] text-sky-100 font-mono-tabular">
                             {constraints.length} aksara
                           </span>
                         </div>
@@ -1724,15 +1724,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         />
                       </div>
 
-                      <div className="border border-neutral-800 rounded-xl overflow-hidden bg-white">
-                        <div className="px-4 py-1.5 bg-[#23201F] text-white flex items-center justify-between gap-2">
+                      <div className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white">
+                        <div className="px-4 py-1.5 bg-[#0F3D5E] text-white flex items-center justify-between gap-2">
                           <label
                             htmlFor="assembly-impact"
                             className="text-[11px] font-bold uppercase tracking-wide"
                           >
                             PENILAIAN / REFLEKSI / IMPAK
                           </label>
-                          <span className="text-[10px] text-neutral-300 font-mono-tabular">
+                          <span className="text-[10px] text-sky-100 font-mono-tabular">
                             {impact.length} aksara
                           </span>
                         </div>

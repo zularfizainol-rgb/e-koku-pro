@@ -270,8 +270,8 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
         {isAssembly ? (
           <div className="space-y-4 print:space-y-2.5">
             {/* OBJEKTIF */}
-            <section className="border border-neutral-800 rounded-xl overflow-hidden bg-white print:rounded-lg break-inside-avoid">
-              <div className="px-4 py-1.5 bg-[#23201F] text-white print:px-3 print:py-1">
+            <section className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white print:rounded-lg break-inside-avoid">
+              <div className="px-4 py-1.5 bg-[#0F3D5E] text-white print:px-3 print:py-1">
                 <h3 className="text-[11px] font-bold uppercase tracking-wide print:text-[9.5px]">
                   OBJEKTIF
                 </h3>
@@ -282,8 +282,8 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
             </section>
 
             {/* PROGRAM / AKTIVITI */}
-            <section className="border border-neutral-800 rounded-xl overflow-hidden bg-white print:rounded-lg break-inside-avoid">
-              <div className="px-4 py-1.5 bg-[#23201F] text-white print:px-3 print:py-1">
+            <section className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white print:rounded-lg break-inside-avoid">
+              <div className="px-4 py-1.5 bg-[#0F3D5E] text-white print:px-3 print:py-1">
                 <h3 className="text-[11px] font-bold uppercase tracking-wide print:text-[9.5px]">
                   PROGRAM / AKTIVITI
                 </h3>
@@ -295,8 +295,8 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
 
             {/* KEKANGAN & PENILAIAN / REFLEKSI / IMPAK */}
             <div className="grid grid-cols-1 md:grid-cols-2 print:grid-cols-2 gap-4 print:gap-2.5 break-inside-avoid">
-              <section className="border border-neutral-800 rounded-xl overflow-hidden bg-white print:rounded-lg">
-                <div className="px-4 py-1.5 bg-[#23201F] text-white print:px-3 print:py-1">
+              <section className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white print:rounded-lg">
+                <div className="px-4 py-1.5 bg-[#0F3D5E] text-white print:px-3 print:py-1">
                   <h3 className="text-[11px] font-bold uppercase tracking-wide print:text-[9.5px]">
                     KEKANGAN
                   </h3>
@@ -306,8 +306,8 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
                 </div>
               </section>
 
-              <section className="border border-neutral-800 rounded-xl overflow-hidden bg-white print:rounded-lg">
-                <div className="px-4 py-1.5 bg-[#23201F] text-white print:px-3 print:py-1">
+              <section className="border border-[#0F3D5E]/35 rounded-xl overflow-hidden bg-white print:rounded-lg">
+                <div className="px-4 py-1.5 bg-[#0F3D5E] text-white print:px-3 print:py-1">
                   <h3 className="text-[11px] font-bold uppercase tracking-wide print:text-[9.5px]">
                     PENILAIAN / REFLEKSI / IMPAK
                   </h3>
@@ -320,11 +320,11 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
 
             {/* GAMBAR AKTIVITI (4 Columns Side by Side) */}
             <section className="break-inside-avoid">
-              <div className="px-4 py-1.5 bg-[#23201F] text-white rounded-t-xl flex items-center justify-between gap-2 print:px-3 print:py-1 print:rounded-t-lg">
+              <div className="px-4 py-1.5 bg-[#0F3D5E] text-white rounded-t-xl flex items-center justify-between gap-2 print:px-3 print:py-1 print:rounded-t-lg">
                 <h3 className="text-[11px] font-bold uppercase tracking-wide print:text-[9.5px]">
                   GAMBAR AKTIVITI
                 </h3>
-                <span className="text-[10px] font-medium text-neutral-300 font-mono-tabular print:text-[9px]">
+                <span className="text-[10px] font-medium text-sky-100 font-mono-tabular print:text-[9px]">
                   {uploadedCount} / 4 Gambar
                 </span>
               </div>
@@ -332,7 +332,7 @@ export const OprDocumentSheet: React.FC<OprDocumentSheetProps> = ({
                 {photoSlots.map((img, i) => (
                   <figure
                     key={i}
-                    className="rounded-xl overflow-hidden border border-slate-200 bg-slate-100 print:rounded-lg"
+                    className="rounded-xl overflow-hidden border border-[#0F3D5E]/25 bg-slate-100 print:rounded-lg"
                   >
                     <div className="aspect-[4/3] w-full overflow-hidden bg-slate-100">
                       <ImageWithFallback
