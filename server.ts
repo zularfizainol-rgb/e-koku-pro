@@ -136,6 +136,17 @@ interface DatabaseState {
     fileType?: 'pdf' | 'image';
     updatedAt: string;
   }>;
+  unitDocuments?: Array<{
+    id: string;
+    unit: string;
+    category: 'perlembagaan' | 'ajk' | 'surat' | 'rancangan' | 'carta' | 'minit';
+    title: string;
+    description?: string;
+    fileUrl: string;
+    fileName: string;
+    fileType?: 'pdf' | 'image';
+    updatedAt: string;
+  }>;
 }
 
 function resolveJantinaServer(name: string, explicit?: string): 'L' | 'P' {
@@ -786,6 +797,7 @@ async function startServer() {
         kehadiran: db.kehadiran,
         borang: Array.isArray(db.borang) ? db.borang : [],
         takwimSukan: Array.isArray(db.takwimSukan) ? db.takwimSukan : [],
+        unitDocuments: Array.isArray(db.unitDocuments) ? db.unitDocuments : [],
         registrationSettings: db.registrationSettings || {
           isOpen: false,
           allowedStreams: ['Tahun 4'],
@@ -2169,6 +2181,182 @@ async function startServer() {
           }
         }
         res.json({ status: 'success', message: 'Takwim majlis sukan berjaya dipadam.' });
+        return;
+      }
+
+      if (action === 'SAVE_UNIT_DOCUMENT') {
+        const unit = String(data?.unit || '').trim();
+        const rawCat = String(data?.category || '').trim().toLowerCase();
+        const allowedCats = new Set([
+          'perlembagaan',
+          'ajk',
+          'surat',
+          'rancangan',
+          'carta',
+          'minit',
+        ]);
+        if (!unit || !allowedCats.has(rawCat)) {
+          res.status(400).json({
+            status: 'error',
+            message: 'Sila pilih unit dan jenis dokumen yang sah.',
+          });
+          return;
+        }
+        const category = rawCat as 'perlembagaan' | 'ajk' | 'surat' | 'rancangan' | 'carta' | 'minit';
+        const title = String(data?.title || '').trim();
+        const description = String(data?.description || '').trim();
+        const rawFileName = String(data?.fileName || '').trim();
+        const rawFileData = String(data?.fileData || '').trim();
+        const rawFileUrl = String(data?.fileUrl || '').trim();
+        if (!title) {
+          res.status(400).json({
+            status: 'error',
+            message: 'Sila masukkan tajuk dokumen unit.',
+          });
+          return;
+        }
+
+        const MAX_DOC_BYTES = 15 * 1024 * 1024;
+        const mimeExtMap: Record<string, { ext: string; type: 'pdf' | 'image' }> = {
+          'application/pdf': { ext: 'pdf', type: 'pdf' },
+          'image/png': { ext: 'png', type: 'image' },
+          'image/jpeg': { ext: 'jpg', type: 'image' },
+          'image/jpg': { ext: 'jpg', type: 'image' },
+          'image/webp': { ext: 'webp', type: 'image' },
+        };
+
+        let fileUrl = '';
+        let fileType: 'pdf' | 'image' = 'pdf';
+
+        if (rawFileData) {
+          const match = rawFileData.match(/^data:([^;]+);base64,(.+)$/s);
+          if (!match) {
+            res.status(400).json({
+              status: 'error',
+              message: 'Format fail tidak sah. Sila muat naik fail PDF atau imej (PNG/JPG/WebP).',
+            });
+            return;
+          }
+          const mime = match[1].toLowerCase().trim();
+          const mapped = mimeExtMap[mime];
+          if (!mapped) {
+            res.status(400).json({
+              status: 'error',
+              message: 'Hanya fail PDF, PNG, JPG dan WebP dibenarkan.',
+            });
+            return;
+          }
+          const buf = Buffer.from(match[2], 'base64');
+          if (buf.length === 0 || buf.length > MAX_DOC_BYTES) {
+            res.status(400).json({
+              status: 'error',
+              message: 'Saiz fail melebihi had 15MB atau fail kosong.',
+            });
+            return;
+          }
+          fileType = mapped.type;
+          const safeUnitSlug = unit.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32) || 'Unit';
+          const storedName = `Dok_${category}_${safeUnitSlug}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${mapped.ext}`;
+          try {
+            ensureStorage();
+            fs.writeFileSync(path.join(UPLOADS_DIR, storedName), buf);
+          } catch (writeErr) {
+            const errCode = (writeErr as NodeJS.ErrnoException)?.code;
+            if (errCode === 'EROFS' || errCode === 'EACCES' || errCode === 'EPERM') {
+              switchToFallbackDataDir();
+              ensureStorage();
+              fs.writeFileSync(path.join(UPLOADS_DIR, storedName), buf);
+            } else {
+              throw writeErr;
+            }
+          }
+          fileUrl = `/uploads/${storedName}`;
+        } else if (rawFileUrl) {
+          let validHttp = false;
+          if (rawFileUrl.startsWith('/assets/') || rawFileUrl.startsWith('/uploads/')) {
+            validHttp = !rawFileUrl.includes('..');
+          } else {
+            try {
+              const parsed = new URL(rawFileUrl);
+              validHttp = parsed.protocol === 'https:' || parsed.protocol === 'http:';
+            } catch {
+              validHttp = false;
+            }
+          }
+          if (!validHttp) {
+            res.status(400).json({
+              status: 'error',
+              message: 'Pautan dokumen tidak sah. Sila gunakan URL bermula dengan https:// atau http://.',
+            });
+            return;
+          }
+          fileUrl = rawFileUrl;
+          fileType =
+            data?.fileType === 'image' || /\.(png|jpe?g|webp)(\?|$)/i.test(rawFileUrl)
+              ? 'image'
+              : 'pdf';
+        } else {
+          res.status(400).json({
+            status: 'error',
+            message: 'Sila pilih fail (PDF/imej) atau masukkan pautan dokumen.',
+          });
+          return;
+        }
+
+        const id = String(
+          data?.id || `doc-${category}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+        );
+        const fileName =
+          rawFileName || `${title.replace(/\s+/g, '_')}.${fileType === 'pdf' ? 'pdf' : 'png'}`;
+        const updatedAt = new Date().toLocaleDateString('ms-MY');
+        const unitDocumentItem = {
+          id,
+          unit,
+          category,
+          title,
+          description: description || undefined,
+          fileUrl,
+          fileName,
+          fileType,
+          updatedAt,
+        };
+        if (!Array.isArray(db.unitDocuments)) db.unitDocuments = [];
+        db.unitDocuments = [
+          unitDocumentItem,
+          ...db.unitDocuments.filter((item) => item.id !== id),
+        ];
+        writeDb(db);
+        res.json({
+          status: 'success',
+          unitDocumentItem,
+          message: `Dokumen "${title}" berjaya disimpan.`,
+        });
+        return;
+      }
+
+      if (action === 'DELETE_UNIT_DOCUMENT') {
+        const targetId = String(data?.id || '').trim();
+        if (!targetId) {
+          res.status(400).json({ status: 'error', message: 'ID dokumen tidak sah.' });
+          return;
+        }
+        const existingDocs = Array.isArray(db.unitDocuments) ? db.unitDocuments : [];
+        const target = existingDocs.find((item) => item.id === targetId);
+        if (!target) {
+          res.status(404).json({ status: 'error', message: 'Dokumen tidak ditemui.' });
+          return;
+        }
+        db.unitDocuments = existingDocs.filter((item) => item.id !== targetId);
+        writeDb(db);
+        if (target.fileUrl && target.fileUrl.startsWith('/uploads/')) {
+          try {
+            const fullPath = path.join(UPLOADS_DIR, path.basename(target.fileUrl));
+            if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath);
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
+        res.json({ status: 'success', message: 'Dokumen unit berjaya dipadam.' });
         return;
       }
 

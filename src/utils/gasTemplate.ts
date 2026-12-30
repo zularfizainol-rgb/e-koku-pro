@@ -24,7 +24,8 @@ var DB_CONFIG = {
     Rekod_Kehadiran: ['unit', 'week', 'date', 'totalAhli', 'totalHadir', 'absentIds', 'absentNames'],
     Profil_Sekolah: ['schoolName', 'schoolCode', 'headmasterName', 'schoolLogo', 'ts25Logo'],
     Borang_Koku: ['id', 'code', 'title', 'category', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt'],
-    Takwim_Sukan: ['id', 'year', 'title', 'referenceNo', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt']
+    Takwim_Sukan: ['id', 'year', 'title', 'referenceNo', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt'],
+    Dokumen_Unit: ['id', 'unit', 'category', 'title', 'description', 'fileUrl', 'fileName', 'fileType', 'updatedAt']
   }
 };
 
@@ -798,6 +799,20 @@ function doGet() {
       };
     }).filter(function (t) { return Boolean(t.id && t.title && t.fileUrl && t.year >= 2020); });
 
+    var unitDocumentRows = readSheetRows_(ss, 'Dokumen_Unit').map(function (d) {
+      return {
+        id: String(d.id || ''),
+        unit: String(d.unit || ''),
+        category: String(d.category || 'minit'),
+        title: String(d.title || ''),
+        description: d.description ? String(d.description) : undefined,
+        fileUrl: String(d.fileUrl || ''),
+        fileName: String(d.fileName || 'Dokumen'),
+        fileType: String(d.fileType || 'pdf') === 'image' ? 'image' : 'pdf',
+        updatedAt: String(d.updatedAt || '')
+      };
+    }).filter(function (d) { return Boolean(d.id && d.unit && d.title && d.fileUrl); });
+
     return jsonOut_({
       status: 'success',
       adminAuthStatus: getAdminAuthStatusGas_(),
@@ -811,7 +826,8 @@ function doGet() {
       carta: carta,
       ahli: ahli,
       kehadiran: kehadiran,
-      borang: borangRows
+      borang: borangRows,
+      unitDocuments: unitDocumentRows
     });
   } catch (err) {
     return jsonOut_({ status: 'error', message: String(err) });
@@ -999,6 +1015,7 @@ function doPost(e) {
   var preUploadedPdfUrl = '';
   var preUploadedBorangUrl = '';
   var preUploadedTakwimSukanUrl = '';
+  var preUploadedUnitDocUrl = '';
   var preUploadedSLogo = '';
   var preUploadedTLogo = '';
 
@@ -1026,6 +1043,12 @@ function doPost(e) {
       return jsonOut_({ status: 'error', message: 'Format fail takwim tidak disokong. Gunakan imej (PNG, JPG, WebP) atau PDF sahaja.' });
     }
     preUploadedTakwimSukanUrl = saveBase64ToDrive_(data.fileData, 'TakwimSukan_' + (data.year || '') + '_' + (data.fileName || 'jadual'));
+  } else if (action === 'SAVE_UNIT_DOCUMENT' && data.fileData && String(data.fileData).indexOf('data:') === 0) {
+    var udMatch = String(data.fileData).match(/^data:(application\\/pdf|image\\/png|image\\/jpeg|image\\/jpg|image\\/webp);base64,/i);
+    if (!udMatch) {
+      return jsonOut_({ status: 'error', message: 'Format fail dokumen tidak disokong. Gunakan PDF, PNG, JPG atau WebP sahaja.' });
+    }
+    preUploadedUnitDocUrl = saveBase64ToDrive_(data.fileData, 'DokUnit_' + (data.category || 'doc') + '_' + (data.unit || '') + '_' + (data.fileName || 'dokumen'));
   } else if (action === 'SAVE_SCHOOL_PROFILE') {
     var rawPreS = String(data.schoolLogo || '').trim();
     var rawPreT = String(data.ts25Logo || '').trim();
@@ -2225,6 +2248,61 @@ function doPost(e) {
         }
       }
       return jsonOut_({ status: 'success', message: 'Takwim majlis sukan berjaya dipadam.' });
+    }
+
+    if (action === 'SAVE_UNIT_DOCUMENT') {
+      var udSheet = getSheetOrCreate_(ss, 'Dokumen_Unit');
+      var udHeaders = getSheetHeaders_(udSheet, DB_CONFIG.SHEETS.Dokumen_Unit);
+      var udUnit = String(data.unit || '').trim();
+      var udCat = String(data.category || '').trim().toLowerCase();
+      var udTitle = String(data.title || '').trim();
+      var udUrl = preUploadedUnitDocUrl || String(data.fileUrl || '').trim();
+      if (!udUnit || !udTitle || !udUrl) {
+        return jsonOut_({ status: 'error', message: 'Unit, tajuk dan fail/pautan dokumen diperlukan.' });
+      }
+      if (!preUploadedUnitDocUrl && udUrl.indexOf('https://') !== 0 && udUrl.indexOf('http://') !== 0 && udUrl.indexOf('/assets/') !== 0) {
+        return jsonOut_({ status: 'error', message: 'Pautan dokumen mestilah bermula dengan https:// atau http://.' });
+      }
+      var udId = String(data.id || ('doc-' + udCat + '-' + Date.now()));
+      var udFileType = String(data.fileType || '').toLowerCase() === 'image' || /\\.(png|jpe?g|webp)(\\?|$)/i.test(String(data.fileName || udUrl)) ? 'image' : 'pdf';
+      var udItem = {
+        id: udId,
+        unit: udUnit,
+        category: udCat,
+        title: udTitle,
+        description: String(data.description || '').trim(),
+        fileUrl: udUrl,
+        fileName: String(data.fileName || udTitle).trim(),
+        fileType: udFileType,
+        updatedAt: Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd/MM/yyyy')
+      };
+      var existingUdRows = readSheetRows_(ss, 'Dokumen_Unit').filter(function (row) {
+        return String(row.id || '') !== udId;
+      });
+      existingUdRows.unshift(udItem);
+      if (udSheet.getLastRow() > 1) {
+        udSheet.getRange(2, 1, udSheet.getLastRow() - 1, Math.max(udHeaders.length, udSheet.getLastColumn())).clearContent();
+      }
+      var udMatrix = existingUdRows.map(function (obj) { return writeRowByHeaders_(udHeaders, obj); });
+      udSheet.getRange(2, 1, udMatrix.length, udHeaders.length).setValues(udMatrix);
+      return jsonOut_({ status: 'success', unitDocumentItem: udItem, message: 'Dokumen unit berjaya disimpan ke Google Sheets & Drive!' });
+    }
+
+    if (action === 'DELETE_UNIT_DOCUMENT') {
+      var delUdId = String(data.id || '').trim();
+      var delUdSheet = ss.getSheetByName('Dokumen_Unit');
+      if (delUdSheet && delUdSheet.getLastRow() > 1) {
+        var delUdHeaders = getSheetHeaders_(delUdSheet, DB_CONFIG.SHEETS.Dokumen_Unit);
+        var keptUdRows = readSheetRows_(ss, 'Dokumen_Unit').filter(function (row) {
+          return String(row.id || '') !== delUdId;
+        });
+        delUdSheet.getRange(2, 1, delUdSheet.getLastRow() - 1, Math.max(delUdHeaders.length, delUdSheet.getLastColumn())).clearContent();
+        if (keptUdRows.length > 0) {
+          var keptUdMatrix = keptUdRows.map(function (obj) { return writeRowByHeaders_(delUdHeaders, obj); });
+          delUdSheet.getRange(2, 1, keptUdMatrix.length, delUdHeaders.length).setValues(keptUdMatrix);
+        }
+      }
+      return jsonOut_({ status: 'success', message: 'Dokumen unit berjaya dipadam.' });
     }
 
     return jsonOut_({ status: 'error', message: 'Tindakan tidak dikenali: ' + action });

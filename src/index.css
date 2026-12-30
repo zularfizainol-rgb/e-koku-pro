@@ -64,6 +64,9 @@
   .print-ajk-portrait {
     page: ajk-portrait;
   }
+  .print-dokumen-portrait {
+    page: dokumen-portrait;
+  }
 }
 
 @page sukan-landscape {
@@ -77,6 +80,11 @@
 }
 
 @page ajk-portrait {
+  size: A4 portrait;
+  margin: 14mm 16mm;
+}
+
+@page dokumen-portrait {
   size: A4 portrait;
   margin: 14mm 16mm;
 }

@@ -9,6 +9,8 @@ import {
   SchoolProfile,
   TakwimSukanItem,
   UnitCatalogItem,
+  UnitDocumentCategory,
+  UnitDocumentItem,
 } from '../types/ekoku';
 import {
   normalizeKategoriUnit,
@@ -706,6 +708,36 @@ export function applyDatasetMutation(
     return {
       ...prev,
       takwimSukan: existing.filter((item) => item.id !== targetId),
+    };
+  }
+
+  if (action === 'SAVE_UNIT_DOCUMENT') {
+    const savedItem = response?.unitDocumentItem as UnitDocumentItem | undefined;
+    const id = String(savedItem?.id || data.id || `doc-${Date.now()}`);
+    const nextItem: UnitDocumentItem = {
+      id,
+      unit: String(savedItem?.unit || data.unit || '').trim(),
+      category: String(savedItem?.category || data.category || 'minit') as UnitDocumentCategory,
+      title: String(savedItem?.title || data.title || '').trim(),
+      description: String(savedItem?.description || data.description || '').trim() || undefined,
+      fileUrl: String(savedItem?.fileUrl || data.fileUrl || data.fileData || '').trim(),
+      fileName: String(savedItem?.fileName || data.fileName || 'Dokumen').trim(),
+      fileType: (savedItem?.fileType || data.fileType) === 'image' ? 'image' : 'pdf',
+      updatedAt: String(savedItem?.updatedAt || new Date().toLocaleDateString('ms-MY')),
+    };
+    const existing = Array.isArray(prev.unitDocuments) ? prev.unitDocuments : [];
+    return {
+      ...prev,
+      unitDocuments: [nextItem, ...existing.filter((item) => item.id !== nextItem.id)],
+    };
+  }
+
+  if (action === 'DELETE_UNIT_DOCUMENT') {
+    const targetId = String(data.id || '');
+    const existing = Array.isArray(prev.unitDocuments) ? prev.unitDocuments : [];
+    return {
+      ...prev,
+      unitDocuments: existing.filter((item) => item.id !== targetId),
     };
   }
 

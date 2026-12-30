@@ -59,7 +59,7 @@ const NAV_ITEMS: { key: TabKey; label: string; icon: React.ComponentType<{ class
   { key: 'attendance', label: 'Kehadiran Kokurikulum', icon: Users },
   { key: 'reports', label: 'Laporan OPR', icon: FileText },
   { key: 'takwim', label: 'Takwim Koku', icon: Calendar },
-  { key: 'silibus', label: 'Silibus & Carta', icon: BookOpen },
+  { key: 'silibus', label: 'Dokumen Unit', icon: BookOpen },
   { key: 'borang', label: 'Borang Rasmi', icon: FolderOpen },
   { key: 'settings', label: 'Tetapan & GAS', icon: Cloud },
   { key: 'parent-check', label: 'Semakan Ibu Bapa', icon: UserSearch },
@@ -704,6 +704,7 @@ export default function App() {
                 <SilibusCartaView
                   silibus={data.silibus}
                   carta={data.carta}
+                  unitDocuments={data.unitDocuments}
                   units={effectiveUnits}
                   ahli={data.ahli}
                   schoolProfile={data.schoolProfile}

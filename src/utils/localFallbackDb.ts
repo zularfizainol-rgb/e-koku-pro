@@ -13,6 +13,8 @@ import {
   TakwimItem,
   TakwimSukanItem,
   UnitCatalogItem,
+  UnitDocumentCategory,
+  UnitDocumentItem,
 } from '../types/ekoku';
 import { DEFAULT_BORANG_IDS, detectBorangFileType, isSafeBorangUrl } from './defaultBorang';
 import { DEFAULT_TAKWIM_SUKAN_IDS } from './defaultTakwimSukan';
@@ -31,6 +33,7 @@ interface LocalDbState {
   kehadiran: RekodKehadiran[];
   borang?: BorangItem[];
   takwimSukan?: TakwimSukanItem[];
+  unitDocuments?: UnitDocumentItem[];
   registrationSettings?: {
     isOpen: boolean;
     allowedStreams: string[];
@@ -130,6 +133,7 @@ function readStaticDb(): LocalDbState {
       if (!Array.isArray(parsed.units)) parsed.units = [];
       if (!Array.isArray(parsed.borang)) parsed.borang = [];
       if (!Array.isArray(parsed.takwimSukan)) parsed.takwimSukan = [];
+      if (!Array.isArray(parsed.unitDocuments)) parsed.unitDocuments = [];
       return parsed;
     }
   } catch {
@@ -262,6 +266,7 @@ export function getStaticDataset(): EkokuDataset {
     kehadiran: db.kehadiran,
     borang: db.borang || [],
     takwimSukan: db.takwimSukan || [],
+    unitDocuments: db.unitDocuments || [],
     registrationSettings: db.registrationSettings || {
       isOpen: false,
       allowedStreams: ['Tahun 4'],
@@ -1148,6 +1153,52 @@ export function applyStaticAction<T = Record<string, unknown>>(
     return {
       status: 'success',
       message: 'Takwim majlis sukan berjaya dipadam.',
+    } as { status: string; message?: string } & T;
+  }
+
+  if (action === 'SAVE_UNIT_DOCUMENT') {
+    const unit = String(data?.unit || '').trim();
+    const category = String(data?.category || '').trim().toLowerCase() as UnitDocumentCategory;
+    const title = String(data?.title || '').trim();
+    const fileUrl = String(data?.fileData || data?.fileUrl || '').trim();
+    if (!unit || !title || !fileUrl) {
+      throw new Error('Unit, tajuk, dan fail/pautan dokumen diperlukan.');
+    }
+    if (!fileUrl.startsWith('data:') && !isSafeBorangUrl(fileUrl)) {
+      throw new Error('Pautan dokumen tidak sah.');
+    }
+    const id = String(data?.id || `doc-${category}-${Date.now()}`);
+    const item: UnitDocumentItem = {
+      id,
+      unit,
+      category,
+      title,
+      description: String(data?.description || '').trim() || undefined,
+      fileUrl,
+      fileName: String(data?.fileName || title).trim(),
+      fileType:
+        data?.fileType === 'image' || detectBorangFileType(data?.fileName || fileUrl) === 'image'
+          ? 'image'
+          : 'pdf',
+      updatedAt: new Date().toLocaleDateString('ms-MY'),
+    };
+    if (!Array.isArray(db.unitDocuments)) db.unitDocuments = [];
+    db.unitDocuments = [item, ...db.unitDocuments.filter((d) => d.id !== id)];
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      unitDocumentItem: item,
+      message: `Dokumen "${title}" berjaya disimpan (mod pelayar).`,
+    } as unknown as { status: string; message?: string } & T;
+  }
+
+  if (action === 'DELETE_UNIT_DOCUMENT') {
+    const targetId = String(data?.id || '').trim();
+    db.unitDocuments = (db.unitDocuments || []).filter((d) => d.id !== targetId);
+    writeStaticDb(db);
+    return {
+      status: 'success',
+      message: 'Dokumen unit berjaya dipadam.',
     } as { status: string; message?: string } & T;
   }
 

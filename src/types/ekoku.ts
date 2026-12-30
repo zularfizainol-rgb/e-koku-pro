@@ -194,6 +194,26 @@ export interface TakwimSukanItem {
   updatedAt: string;
 }
 
+export type UnitDocumentCategory =
+  | 'perlembagaan'
+  | 'ajk'
+  | 'surat'
+  | 'rancangan'
+  | 'carta'
+  | 'minit';
+
+export interface UnitDocumentItem {
+  id: string;
+  unit: string;
+  category: UnitDocumentCategory;
+  title: string;
+  description?: string;
+  fileUrl: string;
+  fileName: string;
+  fileType?: 'pdf' | 'image';
+  updatedAt: string;
+}
+
 export interface EkokuDataset {
   status: 'success' | 'error';
   message?: string;
@@ -212,6 +232,7 @@ export interface EkokuDataset {
   ahli: AhliJawatan[];
   kehadiran: RekodKehadiran[];
   borang?: BorangItem[];
+  unitDocuments?: UnitDocumentItem[];
   registrationSettings?: RegistrationSettings;
 }
 
